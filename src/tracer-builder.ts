@@ -20,6 +20,7 @@ import {
   reduceSubagentStop,
   reduceSweep,
 } from "./reducer.js";
+import { mutedTranscript } from "./muted-notes.js";
 import { pruneOldConversations } from "./state.js";
 import { resolveSubagentTranscript } from "./subagent-transcript.js";
 import { sweepTracingMode } from "./sweep.js";
@@ -287,7 +288,10 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
           input.transcript_path,
           input.child_conversation_id,
         );
-        state.tracing = reduceSubagentStop(tracing, input, time, resolved);
+        const thread = input.parent_conversation_id ?? input.conversation_id;
+        const muted = threadMode(thread, details.settings) === "metadata";
+        const kept = muted ? mutedTranscript(resolved) : resolved;
+        state.tracing = reduceSubagentStop(tracing, input, time, kept);
         return;
       }
       case NOTE_EVENTS.stop:

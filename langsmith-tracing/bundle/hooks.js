@@ -24534,6 +24534,7 @@ var NOTE_EVENTS = {
   subagentStop: "subagentStop",
   stop: "stop"
 };
+var MUTED_MCP_ERROR_OUTPUT = '{"isError":true}';
 
 // dist/src/logger.js
 var LOG_FILE = process.env.LANGSMITH_CURSOR_LOG_FILE ?? `${homedir3()}/.cursor/${HOOK_LOG_FILE_NAME}`;
@@ -29065,6 +29066,53 @@ function reduceSweep(state, callerConversationId, nowMs, thresholdMs) {
   return { state: { ...state }, claims };
 }
 
+// dist/src/muted-notes.js
+function pathInputs(toolInput) {
+  const input = toolInput ?? {};
+  const kept = TOOL_PATH_INPUT_KEYS.filter((key) => Object.hasOwn(input, key));
+  return Object.fromEntries(kept.map((key) => [key, input[key]]));
+}
+function mutedNote(input) {
+  switch (input.hook_event_name) {
+    case NOTE_EVENTS.beforeSubmitPrompt: {
+      const prompt = input.prompt?.match(TYPED_SKILL_COMMAND)?.[0] ?? "";
+      return { ...input, prompt, attachments: [] };
+    }
+    case NOTE_EVENTS.postToolUse: {
+      const failed = extractMcpError(input.tool_name, parseToolOutput(input.tool_output));
+      const tool_output = failed === void 0 ? "" : MUTED_MCP_ERROR_OUTPUT;
+      return { ...input, tool_input: pathInputs(input.tool_input), tool_output };
+    }
+    case NOTE_EVENTS.postToolUseFailure:
+      return {
+        ...input,
+        tool_input: pathInputs(input.tool_input),
+        error_message: MUTED_TRACE_CONTENT
+      };
+    case NOTE_EVENTS.afterAgentResponse:
+    case NOTE_EVENTS.afterAgentThought:
+      return { ...input, text: MUTED_TRACE_CONTENT };
+    case NOTE_EVENTS.subagentStart:
+      return { ...input, task: MUTED_TRACE_CONTENT };
+    case NOTE_EVENTS.subagentStop: {
+      const { description: _description, ...rest } = input;
+      return { ...rest, task: MUTED_TRACE_CONTENT };
+    }
+    default:
+      return input;
+  }
+}
+function noteForThread(input, config) {
+  const thread = "parent_conversation_id" in input && input.parent_conversation_id || input.conversation_id;
+  const mode = getThreadTracingMode(tracingPolicyPath(), thread, config.defaultMuted, mutingLocked(config));
+  return mode === "full" ? input : mutedNote(input);
+}
+function mutedTranscript(resolved) {
+  return resolved && {
+    toolCalls: resolved.toolCalls.map(({ name, input }) => ({ name, input: pathInputs(input) }))
+  };
+}
+
 // dist/src/subagent-transcript.js
 import { dirname as dirname21, join as join36 } from "node:path";
 
@@ -29319,7 +29367,10 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
       case NOTE_EVENTS.subagentStop: {
         const input = details.input;
         const resolved = resolveSubagentTranscript(input.transcript_path, input.child_conversation_id);
-        state.tracing = reduceSubagentStop(tracing, input, time, resolved);
+        const thread = input.parent_conversation_id ?? input.conversation_id;
+        const muted = threadMode(thread, details.settings) === "metadata";
+        const kept = muted ? mutedTranscript(resolved) : resolved;
+        state.tracing = reduceSubagentStop(tracing, input, time, kept);
         return;
       }
       case NOTE_EVENTS.stop:
@@ -29577,7 +29628,7 @@ async function sendCursorNote(input, config, tracingMode) {
   });
   await launch;
 }
-var sendPromptNote = (input, config, mode) => sendCursorNote(mode === "off" ? { ...input, prompt: "" } : input, config, mode);
+var sendPromptNote = (input, config, mode) => sendCursorNote(mode === "full" ? input : mutedNote(input), config, mode);
 async function answerPrompt() {
   const input = await readStdin();
   process.stdout.write(JSON.stringify(await handlePromptSubmit(input, sendPromptNote)) + "\n");
@@ -29586,7 +29637,7 @@ async function sendNote() {
   const input = await readStdin();
   const config = initHook(input.workspace_roots?.[0]);
   if (config)
-    await sendCursorNote(input, config);
+    await sendCursorNote(noteForThread(input, config), config);
 }
 async function sendStopNote() {
   const input = await readStdin();

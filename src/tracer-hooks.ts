@@ -13,6 +13,7 @@ import {
 } from "./constants.js";
 import { initLogger, warn } from "./logger.js";
 import { readLegacySessions } from "./legacy-sessions.js";
+import { mutedNote, noteForThread } from "./muted-notes.js";
 import { handlePromptSubmit } from "./prompt-control.js";
 import { createTranscriptBuilder } from "./tracer-builder.js";
 import { originFromConfig } from "./turn-origin.js";
@@ -75,7 +76,7 @@ export async function sendCursorNote(
 }
 
 const sendPromptNote: TurnStarter = (input, config, mode) =>
-  sendCursorNote(mode === "off" ? { ...input, prompt: "" } : input, config, mode);
+  sendCursorNote(mode === "full" ? input : mutedNote(input), config, mode);
 
 async function answerPrompt(): Promise<void> {
   const input = await readStdin<BeforeSubmitPromptInput>();
@@ -85,7 +86,7 @@ async function answerPrompt(): Promise<void> {
 async function sendNote(): Promise<void> {
   const input = await readStdin<CursorHookInput>();
   const config = initHook(input.workspace_roots?.[0]);
-  if (config) await sendCursorNote(input, config);
+  if (config) await sendCursorNote(noteForThread(input, config), config);
 }
 
 async function sendStopNote(): Promise<void> {

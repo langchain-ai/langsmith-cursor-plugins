@@ -230,3 +230,5 @@ export const NOTE_EVENTS = {
   subagentStop: "subagentStop",
   stop: "stop",
 } as const;
+
+export const MUTED_MCP_ERROR_OUTPUT = '{"isError":true}';

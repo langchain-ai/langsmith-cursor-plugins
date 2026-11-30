@@ -208,7 +208,7 @@ it("snapshots next turns, not active/duplicate generations; preferences outlive 
   const turns = loadNotedState(env.LANGSMITH_CURSOR_STATE_FILE!).thread.turns;
   expect(Object.keys(turns)).toEqual(["one", "two", "three"]);
   expect(Object.values(turns).map((t) => t.tracingMode)).toEqual(["full", "metadata", "full"]);
-  expect(turns.two.prompt).toBe("private");
+  expect(turns.two.prompt).toBe("");
   submit("langsmith-tracing:mute");
   rmSync(env.LANGSMITH_CURSOR_STATE_FILE!, { force: true });
   submit("after pruning", "four");
