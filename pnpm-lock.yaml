@@ -16,8 +16,8 @@ importers:
         version: 0.11.6
     devDependencies:
       '@langchain/plugins-base':
-        specifier: github:langchain-ai/langsmith-plugins-base#289ceec128482bd5d4ce337206bf8d43c10d4dfb
-        version: https://codeload.github.com/langchain-ai/langsmith-plugins-base/tar.gz/289ceec128482bd5d4ce337206bf8d43c10d4dfb(langsmith@0.11.6)
+        specifier: 0.7.3
+        version: 0.7.3(langsmith@0.11.6)
       '@types/node':
         specifier: ^26.6.4
         version: 26.6.4
@@ -217,9 +217,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@langchain/plugins-base@https://codeload.github.com/langchain-ai/langsmith-plugins-base/tar.gz/289ceec128482bd5d4ce337206bf8d43c10d4dfb':
-    resolution: {tarball: https://codeload.github.com/langchain-ai/langsmith-plugins-base/tar.gz/289ceec128482bd5d4ce337206bf8d43c10d4dfb}
-    version: 0.6.5
+  '@langchain/plugins-base@0.7.3':
+    resolution: {integrity: sha512-Q4tsYrFKnC9tA2H2j6RIaef7lrGZCiH2dQNmRjlDh3/XlbVkJOr07X5L6gGqkAu4R7Z8A/pTmGLSETSDqGbQ8w==}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -1163,7 +1162,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@langchain/plugins-base@https://codeload.github.com/langchain-ai/langsmith-plugins-base/tar.gz/289ceec128482bd5d4ce337206bf8d43c10d4dfb(langsmith@0.11.6)':
+  '@langchain/plugins-base@0.7.3(langsmith@0.11.6)':
     dependencies:
       langsmith: 0.11.6
 
