@@ -38,6 +38,7 @@ export interface HookInputBase {
   user_email?: string | null;
   transcript_path?: string | null;
   parent_tool_call_id?: string;
+  parent_agent_id?: string;
 }
 
 export interface BeforeSubmitPromptInput extends HookInputBase {

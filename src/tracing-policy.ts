@@ -7,6 +7,7 @@ import type { TracingPolicy } from "./models/tracing-policy.js";
 import { adoptLegacyFile } from "./utils/legacy-file.js";
 import { isRecord } from "./normalize.js";
 import type { Config } from "./models/config.js";
+import type { CursorHookInput } from "./models/tracer-builder.js";
 import type { TracingMode, TurnBuffer } from "./models/types.js";
 
 function isMode(value: unknown): value is TracingMode {
@@ -47,6 +48,20 @@ export function withLockedMute(
   return mutingLocked(config) && buffer.tracingMode === "full"
     ? { ...buffer, tracingMode: "metadata" }
     : buffer;
+}
+
+export function chatTracingMode(
+  input: CursorHookInput,
+  config: Pick<Config, "defaultMuted" | "locked">,
+): TracingMode {
+  const parent = "parent_conversation_id" in input ? input.parent_conversation_id : undefined;
+  const thread = [parent, input.parent_agent_id, input.conversation_id].find((id) => id) ?? "";
+  return getThreadTracingMode(
+    tracingPolicyPath(),
+    thread,
+    config.defaultMuted,
+    mutingLocked(config),
+  );
 }
 
 export function getThreadTracingMode(

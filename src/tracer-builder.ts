@@ -288,9 +288,8 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
           input.transcript_path,
           input.child_conversation_id,
         );
-        const thread = input.parent_conversation_id ?? input.conversation_id;
-        const muted = threadMode(thread, details.settings) === "metadata";
-        const kept = muted ? mutedTranscript(resolved) : resolved;
+        const full = details.turnMode === "full";
+        const kept = full ? resolved : mutedTranscript(resolved);
         state.tracing = reduceSubagentStop(tracing, input, time, kept);
         return;
       }

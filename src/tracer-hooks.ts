@@ -13,16 +13,17 @@ import {
 } from "./constants.js";
 import { initLogger, warn } from "./logger.js";
 import { readLegacySessions } from "./legacy-sessions.js";
-import { mutedNote, noteForThread } from "./muted-notes.js";
+import { noteForMode } from "./muted-notes.js";
 import { handlePromptSubmit } from "./prompt-control.js";
 import { createTranscriptBuilder } from "./tracer-builder.js";
+import { chatTracingMode } from "./tracing-policy.js";
 import { originFromConfig } from "./turn-origin.js";
 import { initHook } from "./utils/hook-init.js";
 import { readStdin } from "./utils/stdin.js";
 import { writerOptions } from "./writer-options.js";
 import type { Config } from "./models/config.js";
 import type { BuilderSettings, CursorHookInput, NoteDetails } from "./models/tracer-builder.js";
-import type { BeforeSubmitPromptInput, StopInput, TurnStarter } from "./models/types.js";
+import type { BeforeSubmitPromptInput, StopInput, TurnMode, TurnStarter } from "./models/types.js";
 
 function builderSettings(config: Config): BuilderSettings {
   return {
@@ -41,6 +42,7 @@ function builderSettings(config: Config): BuilderSettings {
 export async function sendCursorNote(
   input: CursorHookInput,
   config: Config,
+  turnMode: TurnMode,
   tracingMode?: TracingMode,
 ): Promise<void> {
   const paths = tracerPaths(dirname(config.stateFilePath));
@@ -49,6 +51,7 @@ export async function sendCursorNote(
     time: Date.now(),
     origin: originFromConfig(config, input),
     settings: builderSettings(config),
+    turnMode,
   };
   let launch: Promise<unknown> | undefined;
   sendHookNote(
@@ -75,25 +78,34 @@ export async function sendCursorNote(
   await launch;
 }
 
-const sendPromptNote: TurnStarter = (input, config, mode) =>
-  sendCursorNote(mode === "full" ? input : mutedNote(input), config, mode);
+const sendPromptNote: TurnStarter = async (input, config, mode) => {
+  await sendCursorNote(noteForMode(input, mode), config, mode, mode);
+};
 
 async function answerPrompt(): Promise<void> {
   const input = await readStdin<BeforeSubmitPromptInput>();
   process.stdout.write(JSON.stringify(await handlePromptSubmit(input, sendPromptNote)) + "\n");
 }
 
+async function sendChatNote(input: CursorHookInput, config: Config): Promise<void> {
+  const mode = chatTracingMode(input, config);
+  await sendCursorNote(noteForMode(input, mode), config, mode);
+}
+
 async function sendNote(): Promise<void> {
   const input = await readStdin<CursorHookInput>();
   const config = initHook(input.workspace_roots?.[0]);
-  if (config) await sendCursorNote(noteForThread(input, config), config);
+  if (config) await sendChatNote(input, config);
 }
 
 async function sendStopNote(): Promise<void> {
   const input = await readStdin<StopInput>();
   const config = initHook(input.workspace_roots?.[0]);
-  if (config) await sendCursorNote(input, config);
-  else await sendCursorNote(input, loadConfig({ cwd: input.workspace_roots?.[0] }), "off");
+  if (config) await sendChatNote(input, config);
+  else {
+    const offConfig = loadConfig({ cwd: input.workspace_roots?.[0] });
+    await sendCursorNote(noteForMode(input, "off"), offConfig, "off", "off");
+  }
 }
 
 export const NOTE_RUNNERS: Record<string, HookRunner> = {
