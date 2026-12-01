@@ -275,6 +275,7 @@ export const CLOUD_AGENT_DEFAULT_SOCKET = "/run/cursor/api.sock";
 export const CLOUD_METADATA_PATHS = {
   turnId: "/v1/meta-data/turn/id",
   turnStartedAt: "/v1/meta-data/turn/started-at",
+  agentId: "/v1/meta-data/agent/id",
 } as const;
 
 export const CLOUD_RUN_ID_PREFIX = "run-";
@@ -283,6 +284,38 @@ export const CLOUD_THOUGHT_ID_PATTERN =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-\d+-[a-z0-9]+$/;
 
 export const CLOUD_METADATA_TIMEOUT_MS = 1000;
+
+export const CLOUD_METADATA_ATTEMPTS = 2;
+
+export const CLOUD_POLL_MS = 5000;
+
+export const CLOUD_TURN_GRACE_MS = 10_000;
+
+export const CLOUD_API_WAIT_MS = 20_000;
+
+export const CURSOR_API_KEY_ENV_KEY = "CURSOR_API_KEY";
+
+export const CURSOR_API_URL = "https://api.cursor.com";
+
+export const CURSOR_API_TIMEOUT_MS = 15_000;
+
+export const CURSOR_API_PATHS = {
+  runs: (agentId: string) => `/v1/agents/${agentId}/runs`,
+  conversation: (agentId: string) => `/v0/agents/${agentId}/conversation`,
+  usage: (agentId: string) => `/v1/agents/${agentId}/usage`,
+} as const;
+
+export const CURSOR_MESSAGE_TYPES = {
+  user: "user_message",
+  assistant: "assistant_message",
+} as const;
+
+export const CURSOR_RUN_STOP_STATUSES: Record<string, string> = {
+  ERROR: "error",
+  FAILED: "error",
+  CANCELLED: "aborted",
+  EXPIRED: "aborted",
+};
 
 export const OPENS_CLOUD_TURN = new Set<string>([
   NOTE_EVENTS.postToolUse,

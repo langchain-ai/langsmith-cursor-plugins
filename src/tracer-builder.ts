@@ -208,6 +208,11 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
 
   function stopTurn(input: StopInput, details: NoteDetails, mode: HookNote["tracingMode"]): void {
     const { conversation_id: conversationId, generation_id: generationId } = input;
+    const opened = getTurnBuffer(state.tracing, conversationId, generationId);
+    if (opened) {
+      opened.prompt ||= input.cloud_prompt;
+      opened.finalText ??= input.cloud_reply;
+    }
     const { state: next, buffer, turnNum } = reduceStop(state.tracing, input, details.time);
     state.tracing = next;
     if (buffer === undefined || buffer.tracingMode === "off") return;
@@ -217,7 +222,7 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
       buffer: { ...buffer, tracingMode },
       turnNum,
       origin: details.origin,
-      savedAtMs: details.time,
+      savedAtMs: input.cloud_turn_ended_ms ?? details.time,
       enrich: true,
     };
     if (mode === "off") closeRoot(turn, details);
