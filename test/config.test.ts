@@ -105,6 +105,7 @@ describe("loadConfig", () => {
       redact: true,
       attachmentsEnabled: true,
       systemPromptEnabled: true,
+      cloudAgentEnabled: false,
     });
   });
 
@@ -132,6 +133,7 @@ describe("loadConfig", () => {
     ["LANGSMITH_CURSOR_REDACT", "false", { redact: false }],
     ["LANGSMITH_CURSOR_ATTACHMENTS", "false", { attachmentsEnabled: false }],
     ["LANGSMITH_CURSOR_SYSTEM_PROMPT", "false", { systemPromptEnabled: false }],
+    ["LANGSMITH_CURSOR_CLOUD_AGENT", "false", { cloudAgentEnabled: false }],
     ["LANGSMITH_CURSOR_DB_PATH", "/env/db", { cursorDbPath: "/env/db" }],
     ["LANGSMITH_CURSOR_SWEEP_IDLE_MINUTES", "30", { sweepIdleMinutes: 30 }],
     ["LANGSMITH_CURSOR_DEBUG", "true", { debug: true }],
@@ -144,6 +146,7 @@ describe("loadConfig", () => {
         redact: true,
         attachments: true,
         system_prompt: true,
+        cloud_agent: true,
         cursor_db_path: "/file/db",
         sweep_idle_minutes: 90,
       }),
@@ -191,6 +194,7 @@ describe("loadConfig", () => {
     it.each([
       ["attachments", "attachmentsEnabled", false, true],
       ["system_prompt", "systemPromptEnabled", false, true],
+      ["cloud_agent", "cloudAgentEnabled", true, false],
       ["cursor_db_path", "cursorDbPath", "/lower", "/higher"],
       ["sweep_idle_minutes", "sweepIdleMinutes", 30, 5],
     ] as const)(

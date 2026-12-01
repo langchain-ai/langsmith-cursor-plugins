@@ -3720,8 +3720,8 @@ async function settleDroppedDependency(drainCache, candidate, destination, resul
 
 // node_modules/.pnpm/@langchain+plugins-base@0.7.3_langsmith@0.11.6/node_modules/@langchain/plugins-base/dist/tracing/delivery/deliver.js
 async function trySend(context, destination, candidates) {
-  const { policy, request } = context;
-  const { writer } = request;
+  const { policy, request: request2 } = context;
+  const { writer } = request2;
   const send = () => writer.sendBatch(candidates.map(({ entry }) => structuredClone(entry.record)), destination, writer.accountFingerprint);
   try {
     try {
@@ -3855,15 +3855,15 @@ async function countPending(drainCache, entries, destinations) {
 }
 
 // node_modules/.pnpm/@langchain+plugins-base@0.7.3_langsmith@0.11.6/node_modules/@langchain/plugins-base/dist/tracing/delivery/drain.js
-async function drainLocked(captureStore, integration, sessionId, policy, request, drainCache) {
+async function drainLocked(captureStore, integration, sessionId, policy, request2, drainCache) {
   const captures = await captureStore.enumerate(integration, sessionId);
-  const eligible = captures.filter(({ record }) => record.destinationFingerprint === request.writer.accountFingerprint);
+  const eligible = captures.filter(({ record }) => record.destinationFingerprint === request2.writer.accountFingerprint);
   for (const { record } of eligible)
     drainCache.rememberCapture(record);
   let dropped = 0;
   let failed = 0;
   let delivered = 0;
-  const candidates = await pendingCandidates(drainCache, eligible, request.writer.destinations);
+  const candidates = await pendingCandidates(drainCache, eligible, request2.writer.destinations);
   dropped += await dropDependents(drainCache, candidates);
   let active = candidates.filter((candidate) => candidate.pending.length > 0);
   const overflowing = turnsToDrop(active, policy.maxEntries);
@@ -3878,14 +3878,14 @@ async function drainLocked(captureStore, integration, sessionId, policy, request
     captureStore,
     drainCache,
     policy,
-    request,
-    attempted: request.attempted ?? /* @__PURE__ */ new Set(),
+    request: request2,
+    attempted: request2.attempted ?? /* @__PURE__ */ new Set(),
     sendable: active
   };
   let progressed;
   do {
     progressed = false;
-    for (const destination of request.writer.destinations) {
+    for (const destination of request2.writer.destinations) {
       const result = await drainDestination(context, destination);
       delivered += result.delivered;
       dropped += result.dropped;
@@ -3894,12 +3894,12 @@ async function drainLocked(captureStore, integration, sessionId, policy, request
     }
   } while (progressed);
   warnAboutDependentDrops(drainCache);
-  await removeDroppedCaptures(captureStore, drainCache, eligible, request.writer.destinations);
+  await removeDroppedCaptures(captureStore, drainCache, eligible, request2.writer.destinations);
   return { delivered, dropped, failed };
 }
 async function drainDestination(context, destination) {
-  const { drainCache, attempted, request } = context;
-  const { writer } = request;
+  const { drainCache, attempted, request: request2 } = context;
+  const { writer } = request2;
   const result = emptyDestinationResult();
   let batch = createBatch();
   const flush = async () => {
@@ -3988,20 +3988,20 @@ async function dropPending(drainCache, candidate, reason) {
 }
 
 // node_modules/.pnpm/@langchain+plugins-base@0.7.3_langsmith@0.11.6/node_modules/@langchain/plugins-base/dist/tracing/delivery/options.js
-function validateDrainRequest(request) {
-  if (request.writer === null || typeof request.writer !== "object")
+function validateDrainRequest(request2) {
+  if (request2.writer === null || typeof request2.writer !== "object")
     throw new TypeError(DELIVERY_WRITER_REQUIRED_MESSAGE);
-  validateIdentifier(request.writer.accountFingerprint, "account fingerprint");
-  if (!Array.isArray(request.writer.destinations) || request.writer.destinations.length === 0)
+  validateIdentifier(request2.writer.accountFingerprint, "account fingerprint");
+  if (!Array.isArray(request2.writer.destinations) || request2.writer.destinations.length === 0)
     throw new TypeError(DELIVERY_DESTINATION_REQUIRED_MESSAGE);
   const ids = /* @__PURE__ */ new Set();
-  for (const destination of request.writer.destinations) {
+  for (const destination of request2.writer.destinations) {
     validateIdentifier(destination.id, "destination");
     if (ids.has(destination.id))
       throw new TypeError(DELIVERY_DESTINATION_DUPLICATE_MESSAGE);
     ids.add(destination.id);
   }
-  if (typeof request.writer.sendBatch !== "function")
+  if (typeof request2.writer.sendBatch !== "function")
     throw new TypeError(DELIVERY_TRANSPORT_REQUIRED_MESSAGE);
 }
 function snapshotWriter(writer) {
@@ -4046,7 +4046,7 @@ function resolvePolicy(policy) {
 }
 
 // node_modules/.pnpm/@langchain+plugins-base@0.7.3_langsmith@0.11.6/node_modules/@langchain/plugins-base/dist/tracing/delivery/coordinator.js
-async function drainUnderLock(context, request, drainCache) {
+async function drainUnderLock(context, request2, drainCache) {
   const { captureStore, integration, sessionId, storageRoot, policy } = context;
   const sessionDirectory = await ensurePrivateDirectory(storageRoot, sessionSegments(identifierHash(sessionId)));
   const lockPath = join12(sessionDirectory, DELIVERY_DRAIN_LOCK);
@@ -4054,7 +4054,7 @@ async function drainUnderLock(context, request, drainCache) {
   if (!lock)
     return void 0;
   try {
-    return await drainLocked(captureStore, integration, sessionId, policy, request, drainCache);
+    return await drainLocked(captureStore, integration, sessionId, policy, request2, drainCache);
   } finally {
     await lock.release();
     await removeEmptyLockFolders(lockPath, storageRoot);
@@ -4095,11 +4095,11 @@ function createDeliveryCoordinator(options) {
       const scoped = { ...input, integration, sessionId };
       return context.captureStore.capture(scoped);
     },
-    async drain(request) {
-      const writer = snapshotWriter(request.writer);
+    async drain(request2) {
+      const writer = snapshotWriter(request2.writer);
       const drainRequest = {
         writer,
-        ...request.attempted === void 0 ? {} : { attempted: request.attempted }
+        ...request2.attempted === void 0 ? {} : { attempted: request2.attempted }
       };
       validateDrainRequest(drainRequest);
       const drainCache = createDrainCache(context.captureStore);
@@ -6396,8 +6396,8 @@ var AbstractPage = class {
   }
 };
 var PagePromise = class extends APIPromise {
-  constructor(client, request, Page) {
-    super(client, request, async (client2, props) => new Page(client2, props.response, await defaultParseResponse(client2, props), props.options));
+  constructor(client, request2, Page) {
+    super(client, request2, async (client2, props) => new Page(client2, props.response, await defaultParseResponse(client2, props), props.options));
   }
   /**
    * Allow auto-paginating iteration on an unawaited list call, eg:
@@ -8638,7 +8638,7 @@ var Langsmith = class {
    * This is useful for cases where you want to add certain headers based off of
    * the request properties, e.g. `method` or `url`.
    */
-  async prepareRequest(request, { url, options }) {
+  async prepareRequest(request2, { url, options }) {
   }
   get(path3, opts) {
     return this.methodRequest("get", path3, opts);
@@ -8764,8 +8764,8 @@ var Langsmith = class {
     return this.requestAPIList(Page, opts && "then" in opts ? opts.then((opts2) => ({ method: "get", path: path3, ...opts2 })) : { method: "get", path: path3, ...opts });
   }
   requestAPIList(Page, options) {
-    const request = this.makeRequest(options, null, void 0);
-    return new PagePromise(this, request, Page);
+    const request2 = this.makeRequest(options, null, void 0);
+    return new PagePromise(this, request2, Page);
   }
   async fetchWithTimeout(url, init, ms, controller) {
     const { signal, method, ...options } = init || {};
@@ -21825,13 +21825,13 @@ async function parentPostDependency(context, supplied, value) {
   const parent = captures.find(({ record }) => record.runId === parentRunId && record.eventKind === LIFECYCLE_POST_EVENT_KIND);
   return parent === void 0 ? [] : [scopeOf(parent.record)];
 }
-async function captureDependencies(context, request, value) {
-  const supplied = request.record["dependencies"];
+async function captureDependencies(context, request2, value) {
+  const supplied = request2.record["dependencies"];
   const previous = await context.captureStore.read({
     integration: context.integration,
     sessionId: context.sessionId,
-    turnId: request.turnId,
-    eventId: request.eventId
+    turnId: request2.turnId,
+    eventId: request2.eventId
   });
   const suppliedKeys = new Set((supplied ?? []).map(scopeKey));
   if (previous?.dependencies?.some((scope) => !suppliedKeys.has(scopeKey(scope))))
@@ -21841,23 +21841,23 @@ async function captureDependencies(context, request, value) {
   const parent = (await parentPostDependency(context, supplied, value)).filter((scope) => !suppliedKeys.has(scopeKey(scope)));
   return parent.length === 0 ? supplied : [...supplied ?? [], ...parent];
 }
-async function saveProjectedSubmission(context, request, turnEvidence, value) {
-  const dependencies = await captureDependencies(context, request, value);
+async function saveProjectedSubmission(context, request2, turnEvidence, value) {
+  const dependencies = await captureDependencies(context, request2, value);
   return context.coordinator.capture({
-    turnId: request.turnId,
-    eventId: request.eventId,
+    turnId: request2.turnId,
+    eventId: request2.eventId,
     runId: value.payload.run.id,
     destinationFingerprint: context.writer.accountFingerprint,
     eventKind: value.payload.operation === "post" ? LIFECYCLE_POST_EVENT_KIND : LIFECYCLE_PATCH_EVENT_KIND,
     normalizedPayload: canonicalJsonValue(value.payload),
     turnEvidence,
     metadataProvenance: canonicalJsonValue(value.metadata),
-    ...request.sourceAgeStartedAtMs === void 0 ? {} : { sourceAgeStartedAtMs: request.sourceAgeStartedAtMs },
+    ...request2.sourceAgeStartedAtMs === void 0 ? {} : { sourceAgeStartedAtMs: request2.sourceAgeStartedAtMs },
     ...dependencies === void 0 ? {} : { dependencies },
     destinationRoutes: context.writer.routes
   });
 }
-async function retryWithoutSuppliedIdentity(context, request, scope, turnEvidence, projected, identityPresence) {
+async function retryWithoutSuppliedIdentity(context, request2, scope, turnEvidence, projected, identityPresence) {
   const winner = await context.captureStore.read(scope);
   if (winner?.runId !== projected.payload.run.id)
     return void 0;
@@ -21871,26 +21871,26 @@ async function retryWithoutSuppliedIdentity(context, request, scope, turnEvidenc
   const retry = projectSubmission({ ...projected.payload, run, metadata: projected.metadata }, context.integration, previousRunContext(winner));
   if (retry.status !== "ready")
     return void 0;
-  return saveProjectedSubmission(context, request, turnEvidence, retry.value);
+  return saveProjectedSubmission(context, request2, turnEvidence, retry.value);
 }
 async function captureLifecycleSubmission(context, input) {
-  const request = parseCaptureRequest(input);
+  const request2 = parseCaptureRequest(input);
   const scope = {
     integration: context.integration,
     sessionId: context.sessionId,
-    turnId: request.turnId,
-    eventId: request.eventId
+    turnId: request2.turnId,
+    eventId: request2.eventId
   };
   const previous = await context.captureStore.read(scope);
-  const projected = projectSubmission(request.record["submission"], context.integration, previous === void 0 ? void 0 : previousRunContext(previous));
+  const projected = projectSubmission(request2.record["submission"], context.integration, previous === void 0 ? void 0 : previousRunContext(previous));
   if (projected.status === "deferred") {
     return { status: "deferred", reason: "missing-thread-identity" };
   }
-  const turnEvidence = projectTurnEvidence(request.record["turnEvidence"], projected.value.payload.privacyMode, deriveAttributionReadiness(request.record["submission"], context.integration));
-  const identityPresence = projected.value.payload.operation === "post" ? suppliedRunIdentityFields(request.record["submission"]) : void 0;
-  let result = await saveProjectedSubmission(context, request, turnEvidence, projected.value);
+  const turnEvidence = projectTurnEvidence(request2.record["turnEvidence"], projected.value.payload.privacyMode, deriveAttributionReadiness(request2.record["submission"], context.integration));
+  const identityPresence = projected.value.payload.operation === "post" ? suppliedRunIdentityFields(request2.record["submission"]) : void 0;
+  let result = await saveProjectedSubmission(context, request2, turnEvidence, projected.value);
   if (result.status === "conflict" && previous === void 0 && identityPresence !== void 0 && projected.value.payload.operation === "post") {
-    result = await retryWithoutSuppliedIdentity(context, request, scope, turnEvidence, projected.value, identityPresence) ?? result;
+    result = await retryWithoutSuppliedIdentity(context, request2, scope, turnEvidence, projected.value, identityPresence) ?? result;
   }
   if (result.status === "published" || result.status === "duplicate")
     await wakeCapturedWork(result, () => context.wake?.());
@@ -22900,11 +22900,11 @@ function createReconstructionWorker(options) {
         return void 0;
       return captureContentDigest(saved.record) === captureContentDigest(expected) ? saved : void 0;
     },
-    drain: (request = {}) => drainJobs(context, request)
+    drain: (request2 = {}) => drainJobs(context, request2)
   };
 }
-async function drainJobs(context, request) {
-  const now = request.now ?? Date.now();
+async function drainJobs(context, request2) {
+  const now = request2.now ?? Date.now();
   if (!Number.isFinite(now))
     throw new RangeError(RECONSTRUCTION_DRAIN_TIME_MESSAGE);
   const lockDirectory = await ensurePrivateDirectory(context.storageRoot, sessionSegments(identifierHash(context.sessionId)));
@@ -23149,16 +23149,16 @@ async function hasUnsettledRecoverySettlement(options) {
 function recoveryLockPath(storageRoot) {
   return join18(storageRoot, TRACING_ENGINE_RECOVERY_LOCK);
 }
-function validateRecoveryRequest(request) {
-  const now = request.now ?? Date.now();
+function validateRecoveryRequest(request2) {
+  const now = request2.now ?? Date.now();
   if (!Number.isSafeInteger(now) || !Number.isFinite(new Date(now).getTime()))
     throw new RangeError(TRACING_ENGINE_RECOVERY_TIME_MUST_BE_VALID_TIMESTAMP_MESSAGE);
-  const minimumForeignAgeMs = request.minimumForeignAgeMs ?? TRACING_ENGINE_FOREIGN_SESSION_MIN_AGE_MS;
+  const minimumForeignAgeMs = request2.minimumForeignAgeMs ?? TRACING_ENGINE_FOREIGN_SESSION_MIN_AGE_MS;
   if (!Number.isSafeInteger(minimumForeignAgeMs) || minimumForeignAgeMs < 0)
     throw new RangeError(TRACING_ENGINE_BACKGROUND_RECOVERY_MINIMUM_AGE_ERROR);
-  if (typeof request.optionsForSession !== "function")
+  if (typeof request2.optionsForSession !== "function")
     throw new TypeError(TRACING_ENGINE_SESSION_RECOVERY_OPTIONS_CALLBACK_IS_REQUIRED_MESSAGE);
-  return { now, minimumForeignAgeMs, optionsForSession: request.optionsForSession };
+  return { now, minimumForeignAgeMs, optionsForSession: request2.optionsForSession };
 }
 async function loadRecoveryIndex(runtime) {
   const lifecycleStore = createCaptureStore(runtime.storageRoot);
@@ -23250,7 +23250,7 @@ function oldestPendingFirst(left, right) {
   return left.oldestPendingAtMs - right.oldestPendingAtMs || compareText(left.sessionId, right.sessionId);
 }
 async function planRecoverySteps(plan) {
-  const { runtime, index, request, now, minimumForeignAgeMs, wakeForeign } = plan;
+  const { runtime, index, request: request2, now, minimumForeignAgeMs, wakeForeign } = plan;
   const sessionIds = /* @__PURE__ */ new Set([
     ...index.lifecycleSessionIds,
     ...index.reconstructionSessionIds,
@@ -23260,7 +23260,7 @@ async function planRecoverySteps(plan) {
   const foreign = [];
   for (const sessionId of [...sessionIds].toSorted()) {
     const isCurrentSession = sessionId === runtime.currentSessionId;
-    if (request.excludeCurrentSession && isCurrentSession)
+    if (request2.excludeCurrentSession && isCurrentSession)
       continue;
     try {
       const assessment = await assessSession(runtime, index, sessionId, now);
@@ -23282,15 +23282,15 @@ async function planRecoverySteps(plan) {
     steps.push(guardedStep(sessionId, () => wakeForeign(sessionId)));
   return steps;
 }
-async function recoverTracingSessions(runtime, request, scopeGuard) {
-  const { now, minimumForeignAgeMs, optionsForSession } = validateRecoveryRequest(request);
+async function recoverTracingSessions(runtime, request2, scopeGuard) {
+  const { now, minimumForeignAgeMs, optionsForSession } = validateRecoveryRequest(request2);
   const index = await loadRecoveryIndex(runtime);
   if (index.waitingForOtherSetting > 0)
     console.warn(fillTemplate(DELIVERY_ACCOUNT_MISMATCH_WARNING, { count: index.waitingForOtherSetting }));
   const steps = await planRecoverySteps({
     runtime,
     index,
-    request,
+    request: request2,
     now,
     minimumForeignAgeMs,
     wakeForeign: (id) => wakeForeignSession(runtime, optionsForSession, id, scopeGuard)
@@ -23431,8 +23431,8 @@ function createSession(config, session) {
       return reconstructionWorker.readSavedWake(error2, input);
     },
     drain: () => drainSession(context),
-    async recoverSessions(request) {
-      return recoverTracingSessions(recoveryRuntime(context), request);
+    async recoverSessions(request2) {
+      return recoverTracingSessions(recoveryRuntime(context), request2);
     }
   });
 }
@@ -24325,7 +24325,7 @@ function writeAtomically(target, contents) {
     throw error2;
   }
 }
-function writeSetupConfig(home, harnessDirectory, request) {
+function writeSetupConfig(home, harnessDirectory, request2) {
   const path3 = join23(home, harnessDirectory, COMMON_CONFIG_FILE_NAME);
   let target;
   let existing;
@@ -24340,8 +24340,8 @@ function writeSetupConfig(home, harnessDirectory, request) {
   const updated = {
     ...existing,
     enabled: true,
-    ...request.project === void 0 ? {} : { project: request.project },
-    ...request.apiUrl === void 0 ? {} : { api_url: request.apiUrl }
+    ...request2.project === void 0 ? {} : { project: request2.project },
+    ...request2.apiUrl === void 0 ? {} : { api_url: request2.apiUrl }
   };
   if (parseCommonConfig(updated).status !== "valid") {
     throw new Error(SETUP_INVALID_CONFIG.replace("{path}", () => path3));
@@ -24568,6 +24568,22 @@ var MUTED_NOTE_FIELDS = [
   "cache_read_tokens",
   "cache_write_tokens"
 ];
+var CLOUD_AGENT_SOCKET_ENV_KEY = "CURSOR_AGENT_SOCKET";
+var CLOUD_AGENT_DEFAULT_SOCKET = "/run/cursor/api.sock";
+var CLOUD_METADATA_PATHS = {
+  turnId: "/v1/meta-data/turn/id",
+  turnStartedAt: "/v1/meta-data/turn/started-at"
+};
+var CLOUD_RUN_ID_PREFIX = "run-";
+var CLOUD_THOUGHT_ID_PATTERN = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-\d+-[a-z0-9]+$/;
+var CLOUD_METADATA_TIMEOUT_MS = 1e3;
+var OPENS_CLOUD_TURN = /* @__PURE__ */ new Set([
+  NOTE_EVENTS.postToolUse,
+  NOTE_EVENTS.postToolUseFailure,
+  NOTE_EVENTS.afterAgentResponse,
+  NOTE_EVENTS.afterAgentThought,
+  NOTE_EVENTS.subagentStart
+]);
 
 // dist/src/logger.js
 var LOG_FILE = process.env.LANGSMITH_CURSOR_LOG_FILE ?? `${homedir3()}/.cursor/${HOOK_LOG_FILE_NAME}`;
@@ -24669,7 +24685,7 @@ function cursorExtensions(raw) {
   const extensions = {};
   if (!raw)
     return extensions;
-  for (const field4 of ["attachments", "system_prompt"]) {
+  for (const field4 of ["attachments", "system_prompt", "cloud_agent"]) {
     if (!Object.hasOwn(raw, field4))
       continue;
     if (typeof raw[field4] === "boolean")
@@ -24772,6 +24788,7 @@ function loadConfig(options) {
   const replicas = common.locked.includes("replicas") ? toSdkReplicas(common.replicas) : normalizeReplicas(envReplicas) ?? toSdkReplicas(common.replicas);
   const attachmentsEnabled = managedExtensions.attachments ?? parseBoolean(getEnv2("ATTACHMENTS")) ?? fromFiles("attachments") ?? true;
   const systemPromptEnabled = managedExtensions.system_prompt ?? parseBoolean(getEnv2("SYSTEM_PROMPT")) ?? fromFiles("system_prompt") ?? true;
+  const cloudAgentEnabled = parseBoolean(getEnv2("CLOUD_AGENT")) ?? fromFiles("cloud_agent") ?? false;
   const sweepIdleMinutes = parsePositiveNumber(getEnv2("SWEEP_IDLE_MINUTES")) ?? fromFiles("sweep_idle_minutes") ?? DEFAULT_SWEEP_IDLE_MINUTES;
   const cursorDbPath = getEnv2("DB_PATH") ?? fromFiles("cursor_db_path");
   const stateFilePath = process.env.LANGSMITH_CURSOR_STATE_FILE ?? join24(homedir4(), CURSOR_DIRECTORY_NAME, STATE_FILE_NAME);
@@ -24795,6 +24812,7 @@ function loadConfig(options) {
     customMetadata,
     attachmentsEnabled,
     systemPromptEnabled,
+    cloudAgentEnabled,
     cursorDbPath,
     redact,
     redactExtraRules: common.redact_extra_rules,
@@ -26220,8 +26238,8 @@ function sendHookNote(note, options) {
     if (holder === void 0)
       startWorker();
     else if (isNewerVersion(version, holder.version)) {
-      const request = { stopWorker: true, version };
-      appendFileSync3(paths.notes, `${JSON.stringify(request)}
+      const request2 = { stopWorker: true, version };
+      appendFileSync3(paths.notes, `${JSON.stringify(request2)}
 `, { mode: NOTES_FILE_MODE });
       startWorker();
     }
@@ -26229,6 +26247,49 @@ function sendHookNote(note, options) {
     process.stderr.write(`${HOOK_WARNING_PREFIX}${describe(error2)}
 `);
   }
+}
+
+// dist/src/cloud-agent.js
+import { request } from "node:http";
+function isCloudRunId(id) {
+  return id?.startsWith(CLOUD_RUN_ID_PREFIX) ?? false;
+}
+function readMetadataOnce(path3) {
+  const socketPath = process.env[CLOUD_AGENT_SOCKET_ENV_KEY] || CLOUD_AGENT_DEFAULT_SOCKET;
+  return new Promise((resolve17) => {
+    const req = request({ socketPath, path: path3, timeout: CLOUD_METADATA_TIMEOUT_MS }, (res) => {
+      let body = "";
+      res.setEncoding("utf-8");
+      res.on("data", (chunk) => body += chunk);
+      res.on("end", () => {
+        const status = res.statusCode ?? 0;
+        if (status >= 500)
+          resolve17(void 0);
+        else
+          resolve17(status === 200 ? body.trim() : null);
+      });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve17(void 0));
+    req.on("close", () => resolve17(void 0));
+    req.end();
+  });
+}
+async function withCloudTurn(input) {
+  if (input.hook_event_name === NOTE_EVENTS.stop)
+    return input;
+  const [id, startedAt] = await Promise.all([
+    readMetadataOnce(CLOUD_METADATA_PATHS.turnId),
+    readMetadataOnce(CLOUD_METADATA_PATHS.turnStartedAt)
+  ]);
+  if (!isCloudRunId(id))
+    return input;
+  const startedSeconds = Number(startedAt);
+  return {
+    ...input,
+    cloud_run_id: id,
+    ...startedSeconds > 0 ? { cloud_turn_started_ms: startedSeconds * 1e3 } : {}
+  };
 }
 
 // dist/src/legacy-sessions.js
@@ -29103,6 +29164,13 @@ function reduceSweep(state, callerConversationId, nowMs, thresholdMs) {
   }
   return { state: { ...state }, claims };
 }
+function reduceCloudRunId(state, conversationId, generationId, runId) {
+  const conv = getConversationState(state, conversationId);
+  if (ownEntry(conv.cloudRunIds, generationId) === runId)
+    return state;
+  setOwnEntry(conv.cloudRunIds ??= {}, generationId, runId);
+  return { ...state, [conversationId]: conv };
+}
 
 // dist/src/muted-notes.js
 function pathInputs(toolInput) {
@@ -29315,6 +29383,8 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
     const live = addedLiveTool(state.tracing, input);
     if (live === void 0 || details.settings.captureHookOutputs)
       return;
+    if (isCloudRunId(live.buffer.generation_id) && !live.buffer.prompt)
+      return;
     const { settings } = details;
     const buffer = withLockedMute(live.buffer, settings);
     const origin = buffer.origin ?? details.origin;
@@ -29385,12 +29455,33 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
       if (nowMs - posted.postedAtMs > CONVERSATION_MAX_AGE_MS)
         delete state.posted[id];
   }
+  function fileUnderCloudTurn(details) {
+    const { input } = details;
+    if (!input.generation_id)
+      return details;
+    const generationId = input.generation_id.replace(CLOUD_THOUGHT_ID_PATTERN, "$1");
+    const runId = input.cloud_run_id ?? ownEntry(ownEntry(state.tracing, input.conversation_id)?.cloudRunIds, generationId);
+    if (input.cloud_run_id)
+      state.tracing = reduceCloudRunId(state.tracing, input.conversation_id, generationId, input.cloud_run_id);
+    return runId ? { ...details, input: { ...input, generation_id: runId } } : details;
+  }
+  function openCloudTurn(event, details) {
+    const { input, time, settings, origin } = details;
+    if (!isCloudRunId(input.generation_id) || !OPENS_CLOUD_TURN.has(event))
+      return;
+    if (getTurnBuffer(state.tracing, input.conversation_id, input.generation_id))
+      return;
+    state.tracing = reduceBeforeSubmitPrompt(state.tracing, { ...input, hook_event_name: NOTE_EVENTS.beforeSubmitPrompt, prompt: "" }, Math.min(time, input.cloud_turn_started_ms ?? time), threadMode(input.conversation_id, settings), origin);
+  }
   function applyNote(event, details, mode) {
     const { time } = details;
     const tracing = state.tracing;
     switch (event) {
       case NOTE_EVENTS.beforeSubmitPrompt: {
         const input = details.input;
+        const opened = getTurnBuffer(tracing, input.conversation_id, input.generation_id);
+        if (opened && isCloudRunId(input.generation_id))
+          opened.prompt ||= input.prompt;
         state.tracing = reduceBeforeSubmitPrompt(tracing, input, time, mode, details.origin);
         return;
       }
@@ -29435,7 +29526,8 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
     turnOpen: () => Object.values(state.tracing).some(hasUnsentTurn),
     state: () => state,
     receiveNote: (note) => {
-      const details = note.details;
+      const details = fileUnderCloudTurn(note.details);
+      openCloudTurn(note.event, details);
       applyNote(note.event, details, note.tracingMode);
       sweepIdleTurns(details.input.conversation_id, details);
       forgetOldPosts(details.time);
@@ -29649,6 +29741,8 @@ function builderSettings(config) {
   };
 }
 async function sendCursorNote(input, config, turnMode, tracingMode) {
+  if (config.cloudAgentEnabled)
+    input = await withCloudTurn(input);
   const paths = tracerPaths(dirname22(config.stateFilePath));
   const details = {
     input,

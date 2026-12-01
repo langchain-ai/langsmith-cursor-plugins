@@ -300,3 +300,62 @@ describe("Cursor transcript builder", () => {
     expect(posts.every((run) => run.tracingMode === "metadata")).toBe(true);
   });
 });
+
+describe("Cursor cloud agent notes", () => {
+  const RUN = "run-1";
+  const cloud = <T extends object>(input: T, extra: Record<string, unknown> = {}) => ({
+    ...input,
+    cloud_run_id: RUN,
+    ...extra,
+  });
+  const runPosts = (posts: RunPost[]) =>
+    posts.filter((run) => run.trace_id === turnRunId("c1", RUN));
+
+  it("joins a turn whose prompt, thinking, tools and stop carry different ids", () => {
+    const { builder, posts, send } = fakeBuilder();
+    send(cloud(prompt("prompt-id")), T0, "full");
+    send(
+      cloud({
+        ...turnInputs("6ee5d291-8c0e-4800-80ae-7bbff1398055-0-l7fi"),
+        hook_event_name: "afterAgentThought",
+        text: "THINKING",
+      }),
+      T0 + 500,
+    );
+    send(cloud(tool("6ee5d291-8c0e-4800-80ae-7bbff1398055", "t1")), T0 + 1_000);
+    send(stop(RUN), T0 + 2_000);
+
+    const runs = runPosts(posts);
+    expect(runs.map((run) => run.run_type).sort()).toEqual(["chain", "llm", "llm", "tool"]);
+    expect(JSON.stringify(runs)).toContain("THINKING");
+    expect(builder.turnOpen()).toBe(false);
+  });
+
+  it("files hooks whose run lookup failed under the run their id was seen with", () => {
+    const gen = "6ee5d291-8c0e-4800-80ae-7bbff1398055";
+    const { posts, send } = fakeBuilder();
+    send(cloud(prompt("g1")), T0, "full");
+    send(cloud(tool(gen, "t1")), T0 + 500);
+    send(tool(gen, "t2"), T0 + 1_000);
+    send(
+      { ...turnInputs(`${gen}-4-sia3`), hook_event_name: "afterAgentThought", text: "LATE" },
+      T0 + 1_500,
+    );
+    send(stop(RUN), T0 + 2_000);
+
+    const runs = runPosts(posts);
+    expect(runs.filter((run) => run.run_type === "tool")).toHaveLength(2);
+    expect(JSON.stringify(runs)).toContain("LATE");
+  });
+
+  it("keeps the prompt and start time when a tool note reaches the worker before the prompt", () => {
+    const { posts, send } = fakeBuilder();
+    send(cloud(tool("g2", "t1"), { cloud_turn_started_ms: T0 - 5_000 }), T0);
+    send(cloud(prompt("g1")), T0 + 100, "full");
+    send(stop(RUN), T0 + 2_000);
+
+    const root = runPosts(posts).find((run) => run.run_type === "chain")!;
+    expect(JSON.stringify(root.inputs)).toContain('"hi"');
+    expect(Date.parse(root.start_time)).toBe(T0 - 5_000);
+  });
+});

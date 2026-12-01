@@ -267,3 +267,27 @@ export const MUTED_NOTE_FIELDS: readonly HookInputField[] = [
   "cache_read_tokens",
   "cache_write_tokens",
 ];
+
+export const CLOUD_AGENT_SOCKET_ENV_KEY = "CURSOR_AGENT_SOCKET";
+
+export const CLOUD_AGENT_DEFAULT_SOCKET = "/run/cursor/api.sock";
+
+export const CLOUD_METADATA_PATHS = {
+  turnId: "/v1/meta-data/turn/id",
+  turnStartedAt: "/v1/meta-data/turn/started-at",
+} as const;
+
+export const CLOUD_RUN_ID_PREFIX = "run-";
+
+export const CLOUD_THOUGHT_ID_PATTERN =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-\d+-[a-z0-9]+$/;
+
+export const CLOUD_METADATA_TIMEOUT_MS = 1000;
+
+export const OPENS_CLOUD_TURN = new Set<string>([
+  NOTE_EVENTS.postToolUse,
+  NOTE_EVENTS.postToolUseFailure,
+  NOTE_EVENTS.afterAgentResponse,
+  NOTE_EVENTS.afterAgentThought,
+  NOTE_EVENTS.subagentStart,
+]);

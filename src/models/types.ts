@@ -39,6 +39,8 @@ export interface HookInputBase {
   transcript_path?: string | null;
   parent_tool_call_id?: string;
   parent_agent_id?: string;
+  cloud_run_id?: string;
+  cloud_turn_started_ms?: number;
 }
 
 export interface BeforeSubmitPromptInput extends HookInputBase {
@@ -262,6 +264,7 @@ export interface ConversationState {
   queued?: Record<string, UploadJobContext>;
   /** In-progress turn buffers keyed by generation_id. */
   turns: Record<string, TurnBuffer>;
+  cloudRunIds?: Record<string, string>;
   turns_started?: number;
   /** Number of turns already finalized; a thread with none may be a subagent's own. */
   turn_count: number;

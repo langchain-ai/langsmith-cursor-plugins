@@ -36,6 +36,7 @@ import { NOTE_RUNNERS, runTracerWorker } from "../src/tracer-hooks.js";
 import { runEngineWorker } from "../src/tracing-engine.js";
 import { setThreadTracingMode } from "../src/tracing-policy.js";
 import { readStdin } from "../src/utils/stdin.js";
+import { fakeCloudAgent } from "./utils/cloud-agent.js";
 
 let dir: string;
 const notesFile = () => join(dir, "langsmith_plugins_base", "notes.jsonl");
@@ -129,6 +130,43 @@ describe("Cursor hook notes", () => {
     expect(launchDetachedWorker).toHaveBeenCalledTimes(1);
     await runTracerWorker(dir);
     expect(startTracerWorker).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Cursor cloud agent hook notes", () => {
+  it("tags every note but stop with its turn's run id and start time", async () => {
+    const agent = await fakeCloudAgent({ "turn/id": "run-9", "turn/started-at": "1700000000" });
+    vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
+    vi.stubEnv("LANGSMITH_CURSOR_CLOUD_AGENT", "true");
+    const base = { conversation_id: "c1", generation_id: "g1" };
+    await runHook("post-tool-use", { ...base, hook_event_name: "postToolUse", tool_use_id: "t1" });
+    const notes = await runHook("stop", {
+      ...base,
+      hook_event_name: "stop",
+      generation_id: "run-9",
+    });
+    await agent.close();
+
+    const inputs = notes.map((note) => (note.details as { input: Record<string, unknown> }).input);
+    expect(inputs[0]).toMatchObject({
+      cloud_run_id: "run-9",
+      cloud_turn_started_ms: 1_700_000_000_000,
+    });
+    expect(inputs[1]).not.toHaveProperty("cloud_run_id");
+  });
+
+  it("leaves notes untagged unless cloud agent tracing is turned on", async () => {
+    const agent = await fakeCloudAgent({ "turn/id": "run-9" });
+    vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
+    const notes = await runHook("post-tool-use", {
+      conversation_id: "c1",
+      generation_id: "g1",
+      hook_event_name: "postToolUse",
+      tool_use_id: "t1",
+    });
+    await agent.close();
+
+    expect((notes[0].details as { input: object }).input).not.toHaveProperty("cloud_run_id");
   });
 });
 

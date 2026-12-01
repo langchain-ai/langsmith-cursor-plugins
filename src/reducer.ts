@@ -578,3 +578,15 @@ export function reduceSweep(
 
   return { state: { ...state }, claims };
 }
+
+export function reduceCloudRunId(
+  state: TracingState,
+  conversationId: string,
+  generationId: string,
+  runId: string,
+): TracingState {
+  const conv = getConversationState(state, conversationId);
+  if (ownEntry(conv.cloudRunIds, generationId) === runId) return state;
+  setOwnEntry((conv.cloudRunIds ??= {}), generationId, runId);
+  return { ...state, [conversationId]: conv };
+}
