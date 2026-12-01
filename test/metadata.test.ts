@@ -20,6 +20,8 @@ const SKILL_CAPTURE = fixture("cursor-skill-read.jsonl");
 const FAILED_SKILL_CAPTURE = fixture("cursor-skill-read-failed.jsonl");
 /** One turn: a subagent that reads one skill and one ordinary file. */
 const SUBAGENT_SKILL_CAPTURE = fixture("cursor-skill-read-subagent.jsonl");
+/** Two same-task subagents on Cursor 3.29.9, which names each child at subagentStop. */
+const SUBAGENTS_CAPTURE = fixture("cursor-hooks-subagents.jsonl");
 
 function meta(run: Run): Record<string, unknown> {
   return (run.extra as { metadata?: Record<string, unknown> })?.metadata ?? {};
@@ -278,7 +280,7 @@ function classify(run: Run): "root" | "interrupted" | "subagent" | "llm" | "tool
 
 describe("coding-agent-v1 contract on the produced run tree", () => {
   it("stamps required keys on every run type and never leaks scope-restricted keys", async () => {
-    const { finalized } = replayHookLog(CAPTURE);
+    const { finalized } = replayHookLog(SUBAGENTS_CAPTURE);
     const turn = finalized.find((f) => f.buffer.subagents.length > 0)!; // exercises every run type
 
     const runs = await tracedRuns(turn, {

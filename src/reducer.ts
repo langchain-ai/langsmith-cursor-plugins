@@ -30,7 +30,11 @@ import {
   pruneOldConversations,
   setOwnEntry,
 } from "./state.js";
-import { EMPTY_TOOL_ID_PREFIX, MAX_UPLOAD_ATTEMPTS } from "./constants.js";
+import {
+  EMPTY_TOOL_ID_PREFIX,
+  MAX_UPLOAD_ATTEMPTS,
+  SUBAGENT_WINDOW_SLACK_MS,
+} from "./constants.js";
 import { warn } from "./logger.js";
 import { extractMcpError, parseToolOutput, preferModel } from "./normalize.js";
 import type { SubagentToolCall } from "./models/normalize.js";
@@ -130,6 +134,7 @@ export function reducePostToolUse(
 ): TracingState {
   const conv = getConversationState(state, input.conversation_id);
   if (!acceptLateEvent(conv, input.conversation_id, input)) return state;
+  if (input.parent_tool_call_id) conv.parentToolCallId = input.parent_tool_call_id;
   const turn = openTurn(conv, input.generation_id, nowMs);
   turn.model = preferModel(turn.model, input.model);
   const output = parseToolOutput(input.tool_output);
@@ -157,6 +162,7 @@ export function reducePostToolUseFailure(
 ): TracingState {
   const conv = getConversationState(state, input.conversation_id);
   if (!acceptLateEvent(conv, input.conversation_id, input)) return state;
+  if (input.parent_tool_call_id) conv.parentToolCallId = input.parent_tool_call_id;
   const turn = openTurn(conv, input.generation_id, nowMs);
   turn.model = preferModel(turn.model, input.model);
   turn.tools.push({
@@ -265,30 +271,27 @@ function collectTools(conv: ConversationState): ToolEvent[] {
   return tools.sort((a, b) => a.endMs - b.endMs);
 }
 
-/**
- * Fallback: link a subagent to the orphan conversation (turn_count 0) whose
- * buffered tools fall in its window. Single-subagent only.
- */
-function findChildConversation(
+function childOfLaunch(state: TracingState, subagentId: string): string | undefined {
+  const children = Object.keys(state).filter(
+    (id) => ownEntry(state, id)?.parentToolCallId === subagentId,
+  );
+  return children.length === 1 ? children[0] : undefined;
+}
+
+function quarantineUnlinkedThreads(
   state: TracingState,
   parentConv: string,
   startMs: number,
   nowMs: number,
-): string | undefined {
-  const slack = 2_000;
-  let best: string | undefined;
-  let bestScore = 0;
+): void {
+  const from = startMs - SUBAGENT_WINDOW_SLACK_MS;
+  const to = nowMs + SUBAGENT_WINDOW_SLACK_MS;
   for (const [convId, conv] of Object.entries(state)) {
     if (convId === parentConv || conv.turn_count !== 0) continue;
-    const inWindow = collectTools(conv).filter(
-      (t) => t.endMs >= startMs - slack && t.endMs <= nowMs + slack,
-    ).length;
-    if (inWindow > bestScore) {
-      bestScore = inWindow;
-      best = convId;
-    }
+    if (Object.values(conv.turns).some((t) => t.tracingMode !== undefined)) continue;
+    if (collectTools(conv).some((t) => t.endMs >= from && t.endMs <= to))
+      conv.unlinkedSubagent = true;
   }
-  return best;
 }
 
 /** Synthetic ToolEvent from a transcript tool call, spread across the window. */
@@ -346,12 +349,12 @@ export function reduceSubagentStop(
   let next: TracingState = { ...state, [parentConv]: conv };
 
   // Prefer the child conversation's rich (input+output+duration) buffered tools.
-  const resolvedChild =
-    resolved?.childConversationId ?? findChildConversation(next, parentConv, target.startMs, nowMs);
+  const resolvedChild = input.child_conversation_id ?? childOfLaunch(next, input.subagent_id);
   const childConv = resolvedChild === parentConv ? undefined : resolvedChild;
+  if (childConv) target.childConversationId = childConv;
+  if (!resolvedChild) quarantineUnlinkedThreads(next, parentConv, target.startMs, nowMs);
   const child = childConv ? ownEntry(next, childConv) : undefined;
   if (childConv && child) {
-    target.childConversationId = childConv;
     target.tools = collectTools(child);
     if (Object.keys({ ...child.pending, ...child.queued }).length > 0) {
       next = { ...next, [childConv]: { ...child, turns: {} } };
@@ -362,7 +365,6 @@ export function reduceSubagentStop(
   } else if (resolved?.toolCalls?.length) {
     // Fallback: transcript tool calls (inputs only, synthesized timing).
     const calls = resolved.toolCalls;
-    target.childConversationId = resolved.childConversationId;
     target.tools = calls.map((c, i) =>
       transcriptToolEvent(c, i, calls.length, target.startMs, nowMs),
     );
@@ -451,15 +453,14 @@ function allBuffers(conv: ConversationState): TurnBuffer[] {
   return [...Object.values(conv.turns), ...pending];
 }
 
-function threadsRunningASubagent(state: TracingState, nowMs: number): Set<string> {
+function threadsRunningASubagent(state: TracingState): Set<string> {
   const threads = new Set<string>();
-  for (const [parentConv, conv] of Object.entries(state)) {
-    const openStarts = allBuffers(conv)
+  for (const conv of Object.values(state)) {
+    const open = allBuffers(conv)
       .flatMap((turn) => turn.subagents)
-      .filter((s) => s.endMs == null)
-      .map((s) => s.startMs);
-    for (const startMs of openStarts) {
-      const child = findChildConversation(state, parentConv, startMs, nowMs);
+      .filter((s) => s.endMs == null);
+    for (const { subagent_id } of open) {
+      const child = childOfLaunch(state, subagent_id);
       if (child) threads.add(child);
     }
   }
@@ -523,6 +524,7 @@ function claimIdleTurns(
 
     changed = true;
     deleteOwnEntry(conv.turns, generationId);
+    if (conv.unlinkedSubagent && turn.tracingMode === undefined) continue;
     if (turn.tracingMode === "off") {
       (conv.completedOffGenerations ??= []).push(generationId);
       continue;
@@ -562,7 +564,7 @@ export function reduceSweep(
 ): SweepResult {
   const claims: SweepClaim[] = [];
   const cutoff = nowMs - thresholdMs;
-  const subagentThreads = threadsRunningASubagent(state, nowMs);
+  const subagentThreads = threadsRunningASubagent(state);
 
   for (const [conversationId, conv] of Object.entries(state)) {
     if (conversationId === callerConversationId) continue;

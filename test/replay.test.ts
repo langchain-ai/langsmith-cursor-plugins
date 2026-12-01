@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Run } from "langsmith";
 import { replayHookLog } from "./utils/replay.js";
@@ -12,6 +14,12 @@ import { buildTurnRuns } from "../src/langsmith.js";
 const CAPTURE = join(process.cwd(), "test/fixtures/cursor-hooks.jsonl");
 const PARENT_CONV = "6bd3db3e-e838-485e-befc-b5f0d05b18cd";
 const CHILD_CONV = "3e6a5f09-8e10-4614-8714-152f3cc1b719";
+const SUBAGENTS_CAPTURE = join(process.cwd(), "test/fixtures/cursor-hooks-subagents.jsonl");
+const SUBAGENTS_PARENT = "da874f6d-3473-4f5f-9d0f-67f3200067cd";
+const SUBAGENT_CHILDREN = [
+  "603582ac-e55a-4a21-9e63-95a3625c5601",
+  "ebbea2c2-c3ca-45ee-8936-3b849f7b18ca",
+];
 
 function meta(run: Run): Record<string, unknown> {
   return (run.extra as { metadata?: Record<string, unknown> })?.metadata ?? {};
@@ -36,19 +44,17 @@ describe("replay run2 hooks.jsonl through the event-buffer reducers", () => {
     expect(withSubagents[0].buffer.subagents[0].subagent_type).toBe("explore");
   });
 
-  it("nests the subagent's internal tool calls (temporal linking, no disk)", () => {
+  it("leaves the subagent unlinked since this Cursor never names its child", () => {
     const sub = finalized.find((f) => f.buffer.subagents.length > 0)!.buffer.subagents[0];
-    // The child conversation's 35 buffered tool events (34 postToolUse +
-    // 1 postToolUseFailure) are spliced onto the subagent via temporal linking.
-    expect(sub.tools?.length).toBe(35);
-    expect(sub.childConversationId).toBe(CHILD_CONV);
-    const names = new Set(sub.tools!.map((t) => t.name));
-    expect(names).toContain("Read");
-    expect(names).toContain("Grep");
-    // Rich tool I/O: outputs and durations carried from postToolUse hooks.
-    expect(sub.tools!.some((t) => t.output != null)).toBe(true);
-    // A failed tool is captured too (a Read of a missing file).
-    expect(sub.tools!.some((t) => t.error != null)).toBe(true);
+    expect(sub.tools).toBeUndefined();
+    expect(sub.childConversationId).toBeUndefined();
+    expect(Object.keys(finalState)).toContain(CHILD_CONV);
+  });
+
+  it("never uploads the unlinked child as its own trace", () => {
+    const finalSweep = { nowMs: Date.parse("2030-01-01T00:00:00Z"), callerConversationId: "x" };
+    const { swept } = replayHookLog(CAPTURE, { finalSweep });
+    expect(swept.map((c) => c.conversationId)).not.toContain(CHILD_CONV);
   });
 
   it("keeps the thinking Cursor reports through its thought hook", () => {
@@ -61,13 +67,33 @@ describe("replay run2 hooks.jsonl through the event-buffer reducers", () => {
     // a later turn used a concrete (non-default) model
     expect(finalized.some((f) => f.buffer.model && f.buffer.model !== "default")).toBe(true);
   });
+});
 
-  it("consumes the subagent's child conversation (no orphan left behind)", () => {
-    // The child conversation holding the subagent's tools is spliced into the
-    // parent's Task run at subagentStop and removed from state.
-    expect(Object.keys(finalState)).not.toContain(CHILD_CONV);
-    const orphanConvs = Object.keys(finalState).filter((c) => c !== PARENT_CONV);
-    expect(orphanConvs.length).toBe(0);
+describe("replay two same-task subagents on Cursor 3.29.9", () => {
+  const { finalized, finalState } = replayHookLog(SUBAGENTS_CAPTURE);
+  const subagents = finalized.flatMap((f) => f.buffer.subagents);
+
+  it("links each subagent to the child conversation Cursor names", () => {
+    expect(subagents.map((s) => s.task)).toEqual([subagents[0].task, subagents[0].task]);
+    expect(subagents.map((s) => s.childConversationId)).toEqual(SUBAGENT_CHILDREN);
+    expect(subagents.map((s) => s.tools?.map((t) => t.name))).toEqual([["Shell"], ["Shell"]]);
+  });
+
+  it("consumes both child conversations (no orphan left behind)", () => {
+    expect(Object.keys(finalState)).toEqual([SUBAGENTS_PARENT]);
+  });
+
+  it("links by the named child alone when child hooks carry no launch id", () => {
+    const stripped = join(mkdtempSync(join(tmpdir(), "capture-")), "hooks.jsonl");
+    const lines = readFileSync(SUBAGENTS_CAPTURE, "utf8").split("\n").filter(Boolean);
+    const withoutLaunch = lines.map((line) => {
+      const { parent_tool_call_id: _launch, ...payload } = JSON.parse(line).payload;
+      return JSON.stringify({ ...JSON.parse(line), payload });
+    });
+    writeFileSync(stripped, withoutLaunch.join("\n"));
+    const linked = replayHookLog(stripped).finalized.flatMap((f) => f.buffer.subagents);
+    expect(linked.map((s) => s.childConversationId)).toEqual(SUBAGENT_CHILDREN);
+    expect(linked.map((s) => s.tools?.length)).toEqual([1, 1]);
   });
 });
 
@@ -103,7 +129,7 @@ describe("buildTurnRuns produces the expected LangSmith run tree", () => {
   it("renders a subagent as a Task tool child of the turn", async () => {
     const { client, callSpy } = mockClient();
 
-    const { finalized } = replayHookLog(CAPTURE);
+    const { finalized } = replayHookLog(SUBAGENTS_CAPTURE);
     const turn = finalized.find((f) => f.buffer.subagents.length > 0)!;
 
     await sendTurn(callSpy, {
@@ -124,10 +150,10 @@ describe("buildTurnRuns produces the expected LangSmith run tree", () => {
     expect(task.parent_run_id).toBe(root.id);
     // Run name surfaces the subagent kind; metadata carries model + parallel flag.
     expect(task.name).toBe("explore Subagent");
-    expect(meta(task).subagent_model).toBe("composer-2.5-fast");
-    expect(meta(task).subagent_provider).toBe("cursor");
+    expect(meta(task).subagent_model).toBe("grok-4.7-high-fast");
+    expect(meta(task).subagent_provider).toBe("xai");
     expect(meta(task).subagent_is_parallel_worker).toBe(false);
-    expect(meta(task).subagent_description).toBe("Summarize repository architecture");
+    expect(meta(task).subagent_description).toBe("Count folder files A");
     // coding-agent-v1 subagent identity keys live on the subagent run.
     expect(meta(task).ls_subagent_id).toBeDefined();
     expect(meta(task).ls_subagent_type).toBe("explore");
@@ -135,19 +161,18 @@ describe("buildTurnRuns produces the expected LangSmith run tree", () => {
     // The subagent's internal tool calls nest under the Subagent run...
     const nested = Object.values(tree.data).filter((r) => r.parent_run_id === task.id);
     const nestedTools = nested.filter((r) => r.run_type === "tool");
-    expect(nestedTools.length).toBe(35);
-    expect(nestedTools.some((r) => r.name === "Read")).toBe(true);
+    expect(nestedTools.map((r) => r.name)).toEqual(["Shell"]);
     // ...sandwiched between a decide llm and an answer llm, both carrying the model.
     const nestedLlm = nested.filter((r) => r.run_type === "llm");
     expect(nestedLlm.length).toBe(2);
-    expect(nestedLlm.every((r) => meta(r).ls_model_name === "composer-2.5-fast")).toBe(true);
-    expect(nestedLlm.every((r) => meta(r).ls_provider === "cursor")).toBe(true);
+    expect(nestedLlm.every((r) => meta(r).ls_model_name === "grok-4.7-high-fast")).toBe(true);
+    expect(nestedLlm.every((r) => meta(r).ls_provider === "xai")).toBe(true);
     // ...while staying part of the same trace (root), not a separate trace.
     expect(nested.every((r) => r.trace_id === root.id)).toBe(true);
     // Subagent-only keys must NOT leak onto the subagent's llm/tool children.
     expect(nested.every((r) => meta(r).ls_subagent_id === undefined)).toBe(true);
     expect(nested.every((r) => meta(r).ls_subagent_type === undefined)).toBe(true);
-    expect(nested.every((r) => meta(r).subagent_model === "composer-2.5-fast")).toBe(true);
+    expect(nested.every((r) => meta(r).subagent_model === "grok-4.7-high-fast")).toBe(true);
     expect(nested.every((r) => meta(r).model === turn.buffer.model)).toBe(true);
     // The subagent task is a system instruction, never a "user" turn.
     const subInputs = nestedLlm.flatMap(

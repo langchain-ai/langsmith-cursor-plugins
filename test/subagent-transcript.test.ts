@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { join } from "node:path";
-import { cpSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { parseSubagentTranscript } from "../src/normalize.js";
 import { resolveSubagentTranscript } from "../src/subagent-transcript.js";
@@ -17,7 +17,14 @@ const CHILD_TRANSCRIPT = join(
   process.cwd(),
   `test/fixtures/agent-transcripts/${PARENT_CONV}/subagents/${CHILD_CONV}.jsonl`,
 );
-const TASK = "Thoroughness: very thorough.\n\nTask: Read and inspect the repository";
+const SAME_TASK_PARENT = join(
+  process.cwd(),
+  "test/fixtures/agent-transcripts/da874f6d-3473-4f5f-9d0f-67f3200067cd/da874f6d-3473-4f5f-9d0f-67f3200067cd.jsonl",
+);
+const SAME_TASK_CHILDREN = [
+  "603582ac-e55a-4a21-9e63-95a3625c5601",
+  "ebbea2c2-c3ca-45ee-8936-3b849f7b18ca",
+];
 
 function rows(path: string): unknown[] {
   return readFileSync(path, "utf-8")
@@ -52,30 +59,54 @@ describe("parseSubagentTranscript", () => {
 });
 
 describe("resolveSubagentTranscript", () => {
-  it("matches the right subagent file by task text and returns the child conv id", () => {
-    const resolved = resolveSubagentTranscript(PARENT_TRANSCRIPT, TASK);
-    expect(resolved).toBeDefined();
-    expect(resolved!.childConversationId).toBe(CHILD_CONV);
+  it("opens the transcript Cursor names", () => {
+    const resolved = resolveSubagentTranscript(PARENT_TRANSCRIPT, CHILD_CONV);
+    expect(resolved).toEqual(parseSubagentTranscript(rows(CHILD_TRANSCRIPT)));
     expect(resolved!.toolCalls.length).toBeGreaterThan(0);
-    expect(resolved!.resultText).toBeTruthy();
   });
 
-  it("picks the older transcript whose first user row matches the task", () => {
+  it("tells apart two subagents that ran the same task", () => {
+    for (const child of SAME_TASK_CHILDREN) {
+      const file = join(dirname(SAME_TASK_PARENT), "subagents", `${child}.jsonl`);
+      expect(resolveSubagentTranscript(SAME_TASK_PARENT, child)).toEqual(
+        parseSubagentTranscript(rows(file)),
+      );
+    }
+  });
+
+  it("opens the named transcript when tasks differ only after 120 characters", () => {
     const subagents = join(mkdtempSync(join(tmpdir(), "subagents-")), "subagents");
-    cpSync(CHILD_TRANSCRIPT, join(subagents, `${CHILD_CONV}.jsonl`));
-    utimesSync(join(subagents, `${CHILD_CONV}.jsonl`), 1, 1);
-    const other = { role: "user", message: { content: [{ type: "text", text: "Another task" }] } };
-    writeFileSync(join(subagents, "newer.jsonl"), `${JSON.stringify(other)}\n`);
-    const resolved = resolveSubagentTranscript(join(subagents, "..", "parent.jsonl"), TASK);
-    expect(resolved).toEqual(resolveSubagentTranscript(PARENT_TRANSCRIPT, TASK));
+    mkdirSync(subagents);
+    const shared = "x".repeat(130);
+    for (const [name, suffix, answer] of [
+      ["older", " one", "first answer"],
+      ["newer", " two", "second answer"],
+    ]) {
+      const ask = { role: "user", message: { content: [{ type: "text", text: shared + suffix }] } };
+      const reply = { role: "assistant", message: { content: [{ type: "text", text: answer }] } };
+      writeFileSync(
+        join(subagents, `${name}.jsonl`),
+        `${JSON.stringify(ask)}\n${JSON.stringify(reply)}\n`,
+      );
+    }
+    const resolved = resolveSubagentTranscript(join(subagents, "..", "parent.jsonl"), "older");
+    expect(resolved?.resultText).toBe("first answer");
+  });
+
+  it("links nothing when Cursor does not name the child", () => {
+    expect(resolveSubagentTranscript(PARENT_TRANSCRIPT, undefined)).toBeUndefined();
+  });
+
+  it("refuses a child id that would leave the subagents folder", () => {
+    expect(resolveSubagentTranscript(PARENT_TRANSCRIPT, `../${PARENT_CONV}`)).toBeUndefined();
   });
 
   it("returns undefined when the subagents directory is absent", () => {
-    expect(resolveSubagentTranscript("/nonexistent/path/conv.jsonl", TASK)).toBeUndefined();
+    expect(resolveSubagentTranscript("/nonexistent/path/conv.jsonl", CHILD_CONV)).toBeUndefined();
   });
 
   it("returns undefined for a null transcript path", () => {
-    expect(resolveSubagentTranscript(null, TASK)).toBeUndefined();
+    expect(resolveSubagentTranscript(null, CHILD_CONV)).toBeUndefined();
   });
 });
 

@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import {
   reduceAfterAgentResponse,
   reducePostToolUse,
+  reducePostToolUseFailure,
   reduceStop,
   reduceSubagentStop,
   reduceSweep,
@@ -54,6 +55,7 @@ import type {
   AfterAgentResponseInput,
   ConversationState,
   HookInputBase,
+  PostToolUseFailureInput,
   PostToolUseInput,
   SubagentStopInput,
   TracingState,
@@ -127,11 +129,13 @@ function subagentParent(endMs?: number): ConversationState {
 function parentAndChild(endMs?: number): TracingState {
   return {
     parent: subagentParent(endMs),
-    child: conversation([turn("gc", T0, { tools: [tool("t1", "Grep", T0)] })]),
+    child: conversation([turn("gc", T0, { tools: [tool("t1", "Grep", T0)] })], {
+      parentToolCallId: "s1",
+    }),
   };
 }
 
-function stopSubagent(state: TracingState, childConversationId: string): TracingState {
+function stopSubagent(state: TracingState, childConversationId?: string): TracingState {
   const input: SubagentStopInput = {
     hook_event_name: "subagentStop",
     conversation_id: "parent",
@@ -139,8 +143,9 @@ function stopSubagent(state: TracingState, childConversationId: string): Tracing
     model: "default",
     subagent_id: "s1",
     subagent_type: "explore",
+    child_conversation_id: childConversationId,
   };
-  return reduceSubagentStop(state, input, T0 + MINUTE, { childConversationId });
+  return reduceSubagentStop(state, input, T0 + MINUTE);
 }
 
 describe("reduceSweep abandonment threshold", () => {
@@ -219,6 +224,21 @@ describe("reduceSweep exclusions", () => {
   });
 });
 
+function childTool<E extends "postToolUse" | "postToolUseFailure">(event: E) {
+  return {
+    hook_event_name: event,
+    conversation_id: "child",
+    generation_id: "gc",
+    model: "default",
+    tool_name: "Grep",
+    tool_input: {},
+    tool_output: "{}",
+    error_message: "failed",
+    tool_use_id: "t1",
+    parent_tool_call_id: "s1",
+  } as PostToolUseInput & PostToolUseFailureInput & { hook_event_name: E };
+}
+
 describe("reduceSubagentStop absorbing the child conversation", () => {
   it("keeps the child's pending upload instead of deleting it", () => {
     const next = stopSubagent(
@@ -234,6 +254,58 @@ describe("reduceSubagentStop absorbing the child conversation", () => {
     expect(next.parent.turns.gp.subagents[0].childConversationId).toBe("child");
     expect(next.child.pending!.gc.turnNum).toBe(1);
     expect(next.child.turns).toEqual({});
+  });
+
+  it("links the one thread whose hooks name this launch", () => {
+    const next = stopSubagent(parentAndChild());
+    expect(next.parent.turns.gp.subagents[0].childConversationId).toBe("child");
+    expect(next.child).toBeUndefined();
+  });
+
+  it.each([
+    ["finished", (s: TracingState) => reducePostToolUse(s, childTool("postToolUse"), T0)],
+    [
+      "failed",
+      (s: TracingState) => reducePostToolUseFailure(s, childTool("postToolUseFailure"), T0),
+    ],
+  ])("links the thread whose %s tool call names this launch", (_, record) => {
+    const next = stopSubagent(record({ parent: subagentParent() }));
+    expect(next.parent.turns.gp.subagents[0].childConversationId).toBe("child");
+  });
+
+  it("keeps a headless run in the window when the subagent is linked", () => {
+    const headless = conversation([turn("gh", T0, { tools: [tool("t2", "Bash", T0)] })]);
+    const stopped = stopSubagent({ ...parentAndChild(), headless }, "child");
+    const result = reduceSweep(stopped, CALLER, T0 + 5 * HOUR, THRESHOLD);
+    expect(result.claims.map((c) => c.conversationId).sort()).toEqual(["headless", "parent"]);
+  });
+
+  it("keeps the child id Cursor names even when the child made no tool calls", () => {
+    const next = stopSubagent({ parent: subagentParent() }, "child");
+    expect(next.parent.turns.gp.subagents[0].childConversationId).toBe("child");
+  });
+
+  it("links nothing when two threads claim the same launch", () => {
+    const { child } = parentAndChild();
+    const next = stopSubagent({ parent: subagentParent(), child, twin: child });
+    expect(next.parent.turns.gp.subagents[0].tools).toBeUndefined();
+    expect(Object.keys(next).sort()).toEqual(["child", "parent", "twin"]);
+  });
+
+  it("still recovers a headless run outside an unlinked subagent's window", () => {
+    const { child } = parentAndChild();
+    const headless = conversation([turn("gh", T0, { tools: [tool("t2", "Bash", T0 + HOUR)] })]);
+    const state = { parent: subagentParent(), inWindow: { ...child, parentToolCallId: undefined } };
+    const stopped = stopSubagent({ ...state, headless });
+    const result = reduceSweep(stopped, CALLER, T0 + 5 * HOUR, THRESHOLD);
+    expect(result.claims.map((c) => c.conversationId).sort()).toEqual(["headless", "parent"]);
+  });
+
+  it("never links an unrelated zero-turn chat that ran in the subagent's window", () => {
+    const { child, ...rest } = parentAndChild();
+    const next = stopSubagent({ ...rest, other: { ...child, parentToolCallId: undefined } });
+    expect(next.parent.turns.gp.subagents[0].tools).toBeUndefined();
+    expect(Object.keys(next.other.turns)).toEqual(["gc"]);
   });
 
   it("never consumes the parent's own thread when the child id points back at it", () => {

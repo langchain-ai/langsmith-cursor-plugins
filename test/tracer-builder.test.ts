@@ -27,8 +27,8 @@ vi.mock("../src/conversation-steps.js", async (original) => ({
   resolveTurnSteps: vi.fn(() => undefined),
 }));
 
-const CAPTURE = join(process.cwd(), "test/fixtures/cursor-hooks.jsonl");
-const PARENT_CONV = "6bd3db3e-e838-485e-befc-b5f0d05b18cd";
+const CAPTURE = join(process.cwd(), "test/fixtures/cursor-hooks-subagents.jsonl");
+const PARENT_CONV = "da874f6d-3473-4f5f-9d0f-67f3200067cd";
 const SETTINGS: BuilderSettings = {
   attachmentsEnabled: false,
   systemPromptEnabled: false,
@@ -100,12 +100,15 @@ describe("Cursor transcript builder", () => {
     const ids = posts.map((run) => run.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.sort()).toEqual(today.map(({ run }) => run.id).sort());
-    expect(ids.length).toBe(55);
-    const subagent = posts.find((run) => run.name === "explore Subagent")!;
-    expect(
-      posts.filter((run) => run.parent_run_id === subagent.id && run.run_type === "tool").length,
-    ).toBe(35);
-    expect(subagent.trace_id).toBe(turnRunId(PARENT_CONV, "5d28c524-8794-423c-97b8-395d7bc1492c"));
+    expect(ids.length).toBe(13);
+    const subagents = posts.filter((run) => run.name === "explore Subagent");
+    const nestedTools = subagents.map(
+      (sub) =>
+        posts.filter((run) => run.parent_run_id === sub.id && run.run_type === "tool").length,
+    );
+    expect(nestedTools).toEqual([1, 1]);
+    const trace = turnRunId(PARENT_CONV, "9ffe2f80-a02f-438c-889f-b4311755a2f5");
+    expect(subagents.map((sub) => sub.trace_id)).toEqual([trace, trace]);
   });
 
   it("posts a tool when it finishes and closes the root with one patch after a restart", () => {
