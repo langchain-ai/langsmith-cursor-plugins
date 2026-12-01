@@ -53,6 +53,7 @@ import type {
   AfterAgentThoughtInput,
   BeforeSubmitPromptInput,
   ConversationState,
+  HookInputBase,
   PostToolUseFailureInput,
   PostToolUseInput,
   StopInput,
@@ -71,6 +72,10 @@ function restoredState(saved: unknown): BuilderState {
   return candidate?.version === BUILDER_STATE_VERSION
     ? (candidate as BuilderState)
     : emptyBuilderState();
+}
+
+function cloudTurnStartMs(input: HookInputBase, time: number): number {
+  return Math.min(time, input.cloud_turn_started_ms ?? time);
 }
 
 export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, sink }) => {
@@ -277,12 +282,21 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
   function openCloudTurn(event: string, details: NoteDetails): void {
     const { input, time, settings, origin } = details;
     if (!isCloudRunId(input.generation_id) || !OPENS_CLOUD_TURN.has(event)) return;
-    if (getTurnBuffer(state.tracing, input.conversation_id, input.generation_id)) return;
+    const conversationId =
+      event === NOTE_EVENTS.subagentStart
+        ? ((input as SubagentStartInput).parent_conversation_id ?? input.conversation_id)
+        : input.conversation_id;
+    if (getTurnBuffer(state.tracing, conversationId, input.generation_id)) return;
     state.tracing = reduceBeforeSubmitPrompt(
       state.tracing,
-      { ...input, hook_event_name: NOTE_EVENTS.beforeSubmitPrompt, prompt: "" },
-      Math.min(time, input.cloud_turn_started_ms ?? time),
-      threadMode(input.conversation_id, settings),
+      {
+        ...input,
+        conversation_id: conversationId,
+        hook_event_name: NOTE_EVENTS.beforeSubmitPrompt,
+        prompt: "",
+      },
+      cloudTurnStartMs(input, time),
+      threadMode(conversationId, settings),
       origin,
     );
   }
@@ -295,7 +309,13 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
         const input = details.input as BeforeSubmitPromptInput;
         const opened = getTurnBuffer(tracing, input.conversation_id, input.generation_id);
         if (opened && isCloudRunId(input.generation_id)) opened.prompt ||= input.prompt;
-        state.tracing = reduceBeforeSubmitPrompt(tracing, input, time, mode, details.origin);
+        state.tracing = reduceBeforeSubmitPrompt(
+          tracing,
+          input,
+          cloudTurnStartMs(input, time),
+          mode,
+          details.origin,
+        );
         return;
       }
       case NOTE_EVENTS.postToolUse: {

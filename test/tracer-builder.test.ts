@@ -348,6 +348,71 @@ describe("Cursor cloud agent notes", () => {
     expect(JSON.stringify(runs)).toContain("LATE");
   });
 
+  it.each([true, false])(
+    "moves tools filed before their id's run was known into that run (prompt first: %s)",
+    (promptFirst) => {
+      const gen = "6ee5d291-8c0e-4800-80ae-7bbff1398055";
+      const { posts, send } = fakeBuilder();
+      send(tool(gen, "t1"), T0);
+      if (promptFirst) send(cloud(prompt("g1")), T0 + 500, "full");
+      send(cloud(tool(gen, "t2")), T0 + 1_000);
+      if (!promptFirst) send(cloud(prompt("g1")), T0 + 1_500, "full");
+      send(stop(RUN), T0 + 2_000);
+
+      expect(runPosts(posts).filter((run) => run.run_type === "tool")).toHaveLength(2);
+    },
+  );
+
+  it("keeps the reply and usage filed before their id's run was known", () => {
+    const gen = "6ee5d291-8c0e-4800-80ae-7bbff1398055";
+    const { builder, posts, send } = fakeBuilder();
+    send(cloud(prompt("g1")), T0, "full");
+    send(
+      {
+        ...turnInputs(gen),
+        hook_event_name: "afterAgentResponse",
+        text: "REPLY",
+        input_tokens: 42,
+      },
+      T0 + 500,
+    );
+    send(cloud(tool(gen, "t1")), T0 + 1_000);
+    expect(builder.state()).toHaveProperty(
+      ["tracing", "c1", "turns", RUN, "usage", "input_tokens"],
+      42,
+    );
+    send(stop(RUN), T0 + 2_000);
+
+    expect(JSON.stringify(runPosts(posts))).toContain("REPLY");
+  });
+
+  it("starts a prompt-first turn at the time Cursor says it started", () => {
+    const { posts, send } = fakeBuilder();
+    send(cloud(prompt("g1"), { cloud_turn_started_ms: T0 - 5_000 }), T0, "full");
+    send(stop(RUN), T0 + 2_000);
+
+    const root = runPosts(posts).find((run) => run.run_type === "chain")!;
+    expect(Date.parse(root.start_time)).toBe(T0 - 5_000);
+  });
+
+  it("opens no empty turn for a subagent launch filed under its own conversation", () => {
+    const { builder, send } = fakeBuilder();
+    send(cloud(prompt("g1")), T0, "full");
+    send(
+      cloud({
+        ...turnInputs("g2", "child"),
+        hook_event_name: "subagentStart",
+        subagent_id: "s1",
+        subagent_type: "explore",
+        task: "look",
+        parent_conversation_id: "c1",
+      }),
+      T0 + 500,
+    );
+
+    expect(builder.state()).not.toHaveProperty(["tracing", "child", "turns", RUN]);
+  });
+
   it("keeps the prompt and start time when a tool note reaches the worker before the prompt", () => {
     const { posts, send } = fakeBuilder();
     send(cloud(tool("g2", "t1"), { cloud_turn_started_ms: T0 - 5_000 }), T0);

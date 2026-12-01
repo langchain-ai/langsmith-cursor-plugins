@@ -588,5 +588,19 @@ export function reduceCloudRunId(
   const conv = getConversationState(state, conversationId);
   if (ownEntry(conv.cloudRunIds, generationId) === runId) return state;
   setOwnEntry((conv.cloudRunIds ??= {}), generationId, runId);
+  const provisional = ownEntry(conv.turns, generationId);
+  if (provisional) {
+    delete conv.turns[generationId];
+    const turn = ownEntry(conv.turns, runId);
+    if (turn) {
+      turn.tools.unshift(...provisional.tools);
+      turn.thoughts.unshift(...provisional.thoughts);
+      turn.subagents.unshift(...provisional.subagents);
+      turn.startMs = Math.min(turn.startMs, provisional.startMs);
+      turn.finalText ??= provisional.finalText;
+      turn.finalTextArrivedMs ??= provisional.finalTextArrivedMs;
+      turn.usage ??= provisional.usage;
+    } else setOwnEntry(conv.turns, runId, { ...provisional, generation_id: runId });
+  }
   return { ...state, [conversationId]: conv };
 }
