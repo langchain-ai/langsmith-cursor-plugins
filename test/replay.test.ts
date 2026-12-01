@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Run } from "langsmith";
 import { replayHookLog } from "./utils/replay.js";
@@ -49,6 +51,12 @@ describe("replay run2 hooks.jsonl through the event-buffer reducers", () => {
     expect(Object.keys(finalState)).toContain(CHILD_CONV);
   });
 
+  it("never uploads the unlinked child as its own trace", () => {
+    const finalSweep = { nowMs: Date.parse("2030-01-01T00:00:00Z"), callerConversationId: "x" };
+    const { swept } = replayHookLog(CAPTURE, { finalSweep });
+    expect(swept.map((c) => c.conversationId)).not.toContain(CHILD_CONV);
+  });
+
   it("keeps the thinking Cursor reports through its thought hook", () => {
     expect(finalized.some((f) => f.buffer.thoughts.length > 0)).toBe(true);
   });
@@ -73,6 +81,19 @@ describe("replay two same-task subagents on Cursor 3.29.9", () => {
 
   it("consumes both child conversations (no orphan left behind)", () => {
     expect(Object.keys(finalState)).toEqual([SUBAGENTS_PARENT]);
+  });
+
+  it("links by the named child alone when child hooks carry no launch id", () => {
+    const stripped = join(mkdtempSync(join(tmpdir(), "capture-")), "hooks.jsonl");
+    const lines = readFileSync(SUBAGENTS_CAPTURE, "utf8").split("\n").filter(Boolean);
+    const withoutLaunch = lines.map((line) => {
+      const { parent_tool_call_id: _launch, ...payload } = JSON.parse(line).payload;
+      return JSON.stringify({ ...JSON.parse(line), payload });
+    });
+    writeFileSync(stripped, withoutLaunch.join("\n"));
+    const linked = replayHookLog(stripped).finalized.flatMap((f) => f.buffer.subagents);
+    expect(linked.map((s) => s.childConversationId)).toEqual(SUBAGENT_CHILDREN);
+    expect(linked.map((s) => s.tools?.length)).toEqual([1, 1]);
   });
 });
 
@@ -420,31 +441,28 @@ describe("buildTurnRuns interleaved step fidelity", () => {
   it.each([
     ["matching", steps],
     ["orphan", [{ kind: "tool", toolUseId: "tool_zzz", toolField: 8, toolName: "Read" }] as Step[]],
-  ])(
-    "sends whole-millisecond times when tool durations are fractional (%s steps)",
-    async (_name, turnSteps) => {
-      const { client, callSpy } = mockClient();
-      const fractional = {
-        ...buffer,
-        tools: buffer.tools.map((t) => ({ ...t, duration: 12.026 })),
-      };
+  ])("sends whole-millisecond times when tool durations are fractional (%s steps)", async (_name, turnSteps) => {
+    const { client, callSpy } = mockClient();
+    const fractional = {
+      ...buffer,
+      tools: buffer.tools.map((t) => ({ ...t, duration: 12.026 })),
+    };
 
-      await sendTurn(callSpy, {
-        buffer: fractional,
-        conversationId: "conv-x",
-        turnNum: 1,
-        project: "test",
-        steps: turnSteps,
-      });
+    await sendTurn(callSpy, {
+      buffer: fractional,
+      conversationId: "conv-x",
+      turnNum: 1,
+      project: "test",
+      steps: turnSteps,
+    });
 
-      const tree = await getAssumedTreeFromCalls(callSpy.mock.calls, client);
-      for (const run of Object.values(tree.data)) {
-        for (const time of [run.start_time, run.end_time]) {
-          if (typeof time === "number") expect(Number.isInteger(time)).toBe(true);
-        }
+    const tree = await getAssumedTreeFromCalls(callSpy.mock.calls, client);
+    for (const run of Object.values(tree.data)) {
+      for (const time of [run.start_time, run.end_time]) {
+        if (typeof time === "number") expect(Number.isInteger(time)).toBe(true);
       }
-    },
-  );
+    }
+  });
 });
 
 describe("buildTurnRuns keeps the thread view readable", () => {

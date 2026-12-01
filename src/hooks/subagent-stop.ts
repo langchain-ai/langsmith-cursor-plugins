@@ -21,7 +21,7 @@ export async function run(): Promise<void> {
   const resolved = resolveSubagentTranscript(input.transcript_path, input.child_conversation_id);
   if (resolved) {
     debug(
-      `resolved subagent transcript: child=${resolved.childConversationId}, ${resolved.toolCalls.length} tool call(s)`,
+      `resolved subagent transcript: child=${input.child_conversation_id}, ${resolved.toolCalls.length} tool call(s)`,
     );
   }
 

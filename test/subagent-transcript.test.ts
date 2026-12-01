@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { dirname, join } from "node:path";
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { parseSubagentTranscript } from "../src/normalize.js";
 import { resolveSubagentTranscript } from "../src/subagent-transcript.js";
@@ -59,22 +59,18 @@ describe("parseSubagentTranscript", () => {
 });
 
 describe("resolveSubagentTranscript", () => {
-  it("opens the transcript Cursor names and returns the child conv id", () => {
+  it("opens the transcript Cursor names", () => {
     const resolved = resolveSubagentTranscript(PARENT_TRANSCRIPT, CHILD_CONV);
-    expect(resolved).toEqual({
-      childConversationId: CHILD_CONV,
-      ...parseSubagentTranscript(rows(CHILD_TRANSCRIPT)),
-    });
+    expect(resolved).toEqual(parseSubagentTranscript(rows(CHILD_TRANSCRIPT)));
     expect(resolved!.toolCalls.length).toBeGreaterThan(0);
   });
 
   it("tells apart two subagents that ran the same task", () => {
     for (const child of SAME_TASK_CHILDREN) {
       const file = join(dirname(SAME_TASK_PARENT), "subagents", `${child}.jsonl`);
-      expect(resolveSubagentTranscript(SAME_TASK_PARENT, child)).toEqual({
-        childConversationId: child,
-        ...parseSubagentTranscript(rows(file)),
-      });
+      expect(resolveSubagentTranscript(SAME_TASK_PARENT, child)).toEqual(
+        parseSubagentTranscript(rows(file)),
+      );
     }
   });
 
@@ -93,7 +89,6 @@ describe("resolveSubagentTranscript", () => {
         `${JSON.stringify(ask)}\n${JSON.stringify(reply)}\n`,
       );
     }
-    utimesSync(join(subagents, "older.jsonl"), 1, 1);
     const resolved = resolveSubagentTranscript(join(subagents, "..", "parent.jsonl"), "older");
     expect(resolved?.resultText).toBe("first answer");
   });

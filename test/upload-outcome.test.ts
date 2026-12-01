@@ -112,8 +112,9 @@ describe("a queued turn's saved copy", () => {
       model: "default",
       subagent_id: "s1",
       subagent_type: "explore",
+      child_conversation_id: "child",
     } as const;
-    const resolved = { childConversationId: "child", toolCalls: [], resultText: "" };
+    const resolved = { toolCalls: [], resultText: "" };
     const after = reduceSubagentStop(state, input, T0 + 1000, resolved);
     expect(after.child?.queued?.cg).toBeDefined();
   });

@@ -24471,6 +24471,7 @@ var CURSOR_VENDOR_PREFIX = /^cursor-/i;
 var MCP_TOOL_PREFIX = "MCP:";
 var SUBAGENT_PSEUDO_TOOLS = /* @__PURE__ */ new Set(["UpdateCurrentStep"]);
 var CONVERSATION_ID = /^[\w-]+$/;
+var SUBAGENT_WINDOW_SLACK_MS = 2e3;
 var REDACTED_TRANSCRIPT_MARKER = /\s*\[REDACTED\]\s*$/;
 var EMPTY_TOOL_ID_PREFIX = "cursor-call-";
 var TOOL_FAILED_MESSAGE = "Tool failed";
@@ -28828,6 +28829,18 @@ function childOfLaunch(state, subagentId) {
   const children = Object.keys(state).filter((id) => ownEntry(state, id)?.parentToolCallId === subagentId);
   return children.length === 1 ? children[0] : void 0;
 }
+function quarantineUnlinkedThreads(state, parentConv, startMs, nowMs) {
+  const from = startMs - SUBAGENT_WINDOW_SLACK_MS;
+  const to = nowMs + SUBAGENT_WINDOW_SLACK_MS;
+  for (const [convId, conv] of Object.entries(state)) {
+    if (convId === parentConv || conv.turn_count !== 0)
+      continue;
+    if (Object.values(conv.turns).some((t) => t.tracingMode !== void 0))
+      continue;
+    if (collectTools(conv).some((t) => t.endMs >= from && t.endMs <= to))
+      conv.unlinkedSubagent = true;
+  }
+}
 function transcriptToolEvent(call, index, count, startMs, endMs) {
   const span = Math.max(0, endMs - startMs);
   const slice = count > 0 ? span / count : 0;
@@ -28865,11 +28878,14 @@ function reduceSubagentStop(state, input, nowMs, resolved) {
   if (resolved?.resultText)
     target.resultText = resolved.resultText;
   let next = { ...state, [parentConv]: conv };
-  const resolvedChild = input.child_conversation_id ?? resolved?.childConversationId ?? childOfLaunch(next, input.subagent_id);
+  const resolvedChild = input.child_conversation_id ?? childOfLaunch(next, input.subagent_id);
   const childConv = resolvedChild === parentConv ? void 0 : resolvedChild;
+  if (childConv)
+    target.childConversationId = childConv;
+  if (!resolvedChild)
+    quarantineUnlinkedThreads(next, parentConv, target.startMs, nowMs);
   const child = childConv ? ownEntry(next, childConv) : void 0;
   if (childConv && child) {
-    target.childConversationId = childConv;
     target.tools = collectTools(child);
     if (Object.keys({ ...child.pending, ...child.queued }).length > 0) {
       next = { ...next, [childConv]: { ...child, turns: {} } };
@@ -28879,7 +28895,6 @@ function reduceSubagentStop(state, input, nowMs, resolved) {
     }
   } else if (resolved?.toolCalls?.length) {
     const calls = resolved.toolCalls;
-    target.childConversationId = resolved.childConversationId;
     target.tools = calls.map((c, i) => transcriptToolEvent(c, i, calls.length, target.startMs, nowMs));
   }
   touch(conv);
@@ -29002,6 +29017,8 @@ function claimIdleTurns(conv, conversationId, cutoff, nowMs) {
       continue;
     changed = true;
     deleteOwnEntry(conv.turns, generationId);
+    if (conv.unlinkedSubagent && turn.tracingMode === void 0)
+      continue;
     if (turn.tracingMode === "off") {
       (conv.completedOffGenerations ??= []).push(generationId);
       continue;
@@ -29099,7 +29116,7 @@ function resolveSubagentTranscript(parentTranscriptPath, childConversationId) {
     const dir = join36(dirname21(parentTranscriptPath), "subagents");
     const rows = [...readJsonl(join36(dir, `${childConversationId}.jsonl`))];
     const { toolCalls, resultText } = parseSubagentTranscript(rows);
-    return { childConversationId, toolCalls, resultText };
+    return { toolCalls, resultText };
   } catch {
     return void 0;
   }

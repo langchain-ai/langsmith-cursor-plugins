@@ -212,9 +212,10 @@ it.each(["full", "metadata"] as const)(
         subagent_id: "sub",
         subagent_type: "explore",
         status: "completed",
+        child_conversation_id: "child",
       },
       1400,
-      { childConversationId: "child", resultText: "PRIVATE" },
+      { resultText: "PRIVATE" },
     );
     const stopped = reduceStop(
       state,

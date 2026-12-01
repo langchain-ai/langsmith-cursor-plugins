@@ -265,6 +265,7 @@ export interface ConversationState {
   /** Number of turns already finalized; a thread with none may be a subagent's own. */
   turn_count: number;
   parentToolCallId?: string;
+  unlinkedSubagent?: boolean;
   /** ISO timestamp of last update (for pruning). */
   updated: string;
 }

@@ -32,7 +32,7 @@ export function resolveSubagentTranscript(
     const dir = join(dirname(parentTranscriptPath), "subagents");
     const rows = [...readJsonl(join(dir, `${childConversationId}.jsonl`))];
     const { toolCalls, resultText } = parseSubagentTranscript(rows);
-    return { childConversationId, toolCalls, resultText };
+    return { toolCalls, resultText };
   } catch {
     return undefined;
   }

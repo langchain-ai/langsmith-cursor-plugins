@@ -268,9 +268,10 @@ describe("overlapping Cursor launch privacy", { timeout: 60_000 }, () => {
         subagent_type: "explore",
         status: "completed",
         description: sentinel,
+        child_conversation_id: "child",
       },
       2400,
-      { childConversationId: "child", resultText: sentinel },
+      { resultText: sentinel },
     );
     const stopped = reduceStop(
       state,
