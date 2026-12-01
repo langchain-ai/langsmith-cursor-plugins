@@ -283,7 +283,10 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
         return;
       case NOTE_EVENTS.subagentStop: {
         const input = details.input as SubagentStopInput;
-        const resolved = resolveSubagentTranscript(input.transcript_path, input.task);
+        const resolved = resolveSubagentTranscript(
+          input.transcript_path,
+          input.child_conversation_id,
+        );
         state.tracing = reduceSubagentStop(tracing, input, time, resolved);
         return;
       }

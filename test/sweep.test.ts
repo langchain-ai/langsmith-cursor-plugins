@@ -127,11 +127,13 @@ function subagentParent(endMs?: number): ConversationState {
 function parentAndChild(endMs?: number): TracingState {
   return {
     parent: subagentParent(endMs),
-    child: conversation([turn("gc", T0, { tools: [tool("t1", "Grep", T0)] })]),
+    child: conversation([turn("gc", T0, { tools: [tool("t1", "Grep", T0)] })], {
+      parentToolCallId: "s1",
+    }),
   };
 }
 
-function stopSubagent(state: TracingState, childConversationId: string): TracingState {
+function stopSubagent(state: TracingState, childConversationId?: string): TracingState {
   const input: SubagentStopInput = {
     hook_event_name: "subagentStop",
     conversation_id: "parent",
@@ -139,8 +141,9 @@ function stopSubagent(state: TracingState, childConversationId: string): Tracing
     model: "default",
     subagent_id: "s1",
     subagent_type: "explore",
+    child_conversation_id: childConversationId,
   };
-  return reduceSubagentStop(state, input, T0 + MINUTE, { childConversationId });
+  return reduceSubagentStop(state, input, T0 + MINUTE);
 }
 
 describe("reduceSweep abandonment threshold", () => {
@@ -234,6 +237,19 @@ describe("reduceSubagentStop absorbing the child conversation", () => {
     expect(next.parent.turns.gp.subagents[0].childConversationId).toBe("child");
     expect(next.child.pending!.gc.turnNum).toBe(1);
     expect(next.child.turns).toEqual({});
+  });
+
+  it("links the one thread whose hooks name this launch", () => {
+    const next = stopSubagent(parentAndChild());
+    expect(next.parent.turns.gp.subagents[0].childConversationId).toBe("child");
+    expect(next.child).toBeUndefined();
+  });
+
+  it("never links an unrelated zero-turn chat that ran in the subagent's window", () => {
+    const { child, ...rest } = parentAndChild();
+    const next = stopSubagent({ ...rest, other: { ...child, parentToolCallId: undefined } });
+    expect(next.parent.turns.gp.subagents[0].tools).toBeUndefined();
+    expect(Object.keys(next.other.turns)).toEqual(["gc"]);
   });
 
   it("never consumes the parent's own thread when the child id points back at it", () => {

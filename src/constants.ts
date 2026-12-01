@@ -128,6 +128,8 @@ export const MCP_TOOL_PREFIX = "MCP:";
  */
 export const SUBAGENT_PSEUDO_TOOLS = new Set(["UpdateCurrentStep"]);
 
+export const CONVERSATION_ID = /^[\w-]+$/;
+
 export const REDACTED_TRANSCRIPT_MARKER = /\s*\[REDACTED\]\s*$/;
 
 export const EMPTY_TOOL_ID_PREFIX = "cursor-call-";

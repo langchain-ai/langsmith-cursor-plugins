@@ -24470,6 +24470,7 @@ var OPENAI_MODEL_PREFIX = /^(gpt|o\d)/;
 var CURSOR_VENDOR_PREFIX = /^cursor-/i;
 var MCP_TOOL_PREFIX = "MCP:";
 var SUBAGENT_PSEUDO_TOOLS = /* @__PURE__ */ new Set(["UpdateCurrentStep"]);
+var CONVERSATION_ID = /^[\w-]+$/;
 var REDACTED_TRANSCRIPT_MARKER = /\s*\[REDACTED\]\s*$/;
 var EMPTY_TOOL_ID_PREFIX = "cursor-call-";
 var TOOL_FAILED_MESSAGE = "Tool failed";
@@ -24773,7 +24774,7 @@ function loadConfig(options) {
 }
 
 // dist/src/tracer-hooks.js
-import { statSync as statSync15 } from "node:fs";
+import { statSync as statSync14 } from "node:fs";
 import { dirname as dirname22 } from "node:path";
 
 // node_modules/.pnpm/@langchain+plugins-base@0.7.3_langsmith@0.11.6/node_modules/@langchain/plugins-base/dist/tracer/paths.js
@@ -28715,6 +28716,8 @@ function reducePostToolUse(state, input, nowMs) {
   const conv = getConversationState(state, input.conversation_id);
   if (!acceptLateEvent(conv, input.conversation_id, input))
     return state;
+  if (input.parent_tool_call_id)
+    conv.parentToolCallId = input.parent_tool_call_id;
   const turn = openTurn(conv, input.generation_id, nowMs);
   turn.model = preferModel(turn.model, input.model);
   const output = parseToolOutput(input.tool_output);
@@ -28738,6 +28741,8 @@ function reducePostToolUseFailure(state, input, nowMs) {
   const conv = getConversationState(state, input.conversation_id);
   if (!acceptLateEvent(conv, input.conversation_id, input))
     return state;
+  if (input.parent_tool_call_id)
+    conv.parentToolCallId = input.parent_tool_call_id;
   const turn = openTurn(conv, input.generation_id, nowMs);
   turn.model = preferModel(turn.model, input.model);
   turn.tools.push({
@@ -28819,20 +28824,9 @@ function collectTools(conv) {
     tools.push(...turn.tools);
   return tools.sort((a, b) => a.endMs - b.endMs);
 }
-function findChildConversation(state, parentConv, startMs, nowMs) {
-  const slack = 2e3;
-  let best;
-  let bestScore = 0;
-  for (const [convId, conv] of Object.entries(state)) {
-    if (convId === parentConv || conv.turn_count !== 0)
-      continue;
-    const inWindow = collectTools(conv).filter((t) => t.endMs >= startMs - slack && t.endMs <= nowMs + slack).length;
-    if (inWindow > bestScore) {
-      bestScore = inWindow;
-      best = convId;
-    }
-  }
-  return best;
+function childOfLaunch(state, subagentId) {
+  const children = Object.keys(state).filter((id) => ownEntry(state, id)?.parentToolCallId === subagentId);
+  return children.length === 1 ? children[0] : void 0;
 }
 function transcriptToolEvent(call, index, count, startMs, endMs) {
   const span = Math.max(0, endMs - startMs);
@@ -28871,7 +28865,7 @@ function reduceSubagentStop(state, input, nowMs, resolved) {
   if (resolved?.resultText)
     target.resultText = resolved.resultText;
   let next = { ...state, [parentConv]: conv };
-  const resolvedChild = resolved?.childConversationId ?? findChildConversation(next, parentConv, target.startMs, nowMs);
+  const resolvedChild = input.child_conversation_id ?? resolved?.childConversationId ?? childOfLaunch(next, input.subagent_id);
   const childConv = resolvedChild === parentConv ? void 0 : resolvedChild;
   const child = childConv ? ownEntry(next, childConv) : void 0;
   if (childConv && child) {
@@ -28953,12 +28947,12 @@ function allBuffers(conv) {
   const pending = Object.values(conv.pending ?? {}).map((entry) => entry.buffer);
   return [...Object.values(conv.turns), ...pending];
 }
-function threadsRunningASubagent(state, nowMs) {
+function threadsRunningASubagent(state) {
   const threads = /* @__PURE__ */ new Set();
-  for (const [parentConv, conv] of Object.entries(state)) {
-    const openStarts = allBuffers(conv).flatMap((turn) => turn.subagents).filter((s) => s.endMs == null).map((s) => s.startMs);
-    for (const startMs of openStarts) {
-      const child = findChildConversation(state, parentConv, startMs, nowMs);
+  for (const conv of Object.values(state)) {
+    const open4 = allBuffers(conv).flatMap((turn) => turn.subagents).filter((s) => s.endMs == null);
+    for (const { subagent_id } of open4) {
+      const child = childOfLaunch(state, subagent_id);
       if (child)
         threads.add(child);
     }
@@ -29039,7 +29033,7 @@ function claimIdleTurns(conv, conversationId, cutoff, nowMs) {
 function reduceSweep(state, callerConversationId, nowMs, thresholdMs) {
   const claims = [];
   const cutoff = nowMs - thresholdMs;
-  const subagentThreads = threadsRunningASubagent(state, nowMs);
+  const subagentThreads = threadsRunningASubagent(state);
   for (const [conversationId, conv] of Object.entries(state)) {
     if (conversationId === callerConversationId)
       continue;
@@ -29055,8 +29049,7 @@ function reduceSweep(state, callerConversationId, nowMs, thresholdMs) {
 }
 
 // dist/src/subagent-transcript.js
-import { readdirSync as readdirSync4, statSync as statSync14 } from "node:fs";
-import { dirname as dirname21, join as join36, basename as basename8 } from "node:path";
+import { dirname as dirname21, join as join36 } from "node:path";
 
 // dist/src/utils/files.js
 import { closeSync as closeSync8, openSync as openSync8, readSync as readSync3 } from "node:fs";
@@ -29097,41 +29090,16 @@ function* readJsonl(path3) {
     }
   }
 }
-function firstUserText(rows) {
-  for (const row of rows) {
-    if (!isRecord(row) || row.role !== "user")
-      continue;
-    const content = isRecord(row.message) ? row.message.content : void 0;
-    if (!Array.isArray(content))
-      continue;
-    return content.filter((p) => isRecord(p) && p.type === "text").map((p) => typeof p.text === "string" ? p.text : "").join("");
-  }
-  return "";
-}
-function resolveSubagentTranscript(parentTranscriptPath, task) {
-  if (!parentTranscriptPath)
+function resolveSubagentTranscript(parentTranscriptPath, childConversationId) {
+  if (!parentTranscriptPath || !childConversationId)
+    return void 0;
+  if (!CONVERSATION_ID.test(childConversationId))
     return void 0;
   try {
     const dir = join36(dirname21(parentTranscriptPath), "subagents");
-    const files = readdirSync4(dir).filter((f2) => f2.endsWith(".jsonl"));
-    if (files.length === 0)
-      return void 0;
-    const candidates = files.map((f2) => {
-      const full = join36(dir, f2);
-      return { full, child: basename8(f2, ".jsonl"), mtime: statSync14(full).mtimeMs };
-    });
-    const wanted = task ? normalizeWs(task).slice(0, 120) : "";
-    let chosen;
-    if (candidates.length === 1) {
-      chosen = candidates[0];
-    } else {
-      const matches = candidates.filter((c) => wanted !== "" && normalizeWs(firstUserText(readJsonl(c.full))).includes(wanted));
-      const pool = matches.length > 0 ? matches : candidates;
-      chosen = pool.slice().sort((a, b) => b.mtime - a.mtime)[0];
-    }
-    const rows = [...readJsonl(chosen.full)];
+    const rows = [...readJsonl(join36(dir, `${childConversationId}.jsonl`))];
     const { toolCalls, resultText } = parseSubagentTranscript(rows);
-    return { childConversationId: chosen.child, toolCalls, resultText };
+    return { childConversationId, toolCalls, resultText };
   } catch {
     return void 0;
   }
@@ -29333,7 +29301,7 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
         return;
       case NOTE_EVENTS.subagentStop: {
         const input = details.input;
-        const resolved = resolveSubagentTranscript(input.transcript_path, input.task);
+        const resolved = resolveSubagentTranscript(input.transcript_path, input.child_conversation_id);
         state.tracing = reduceSubagentStop(tracing, input, time, resolved);
         return;
       }
@@ -29582,7 +29550,7 @@ async function sendCursorNote(input, config, tracingMode) {
     paths,
     version: PLUGIN_VERSION,
     startWorker: () => {
-      const notesSize = statSync15(paths.notes, { throwIfNoEntry: false })?.size ?? 0;
+      const notesSize = statSync14(paths.notes, { throwIfNoEntry: false })?.size ?? 0;
       if (tracingMode === "off" && notesSize < OFF_NOTES_WORKER_BYTES)
         return;
       launch = launchDetachedWorker([ENGINE_WORKER_COMMAND, config.cwd], {

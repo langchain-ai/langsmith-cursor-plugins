@@ -37,6 +37,7 @@ export interface HookInputBase {
   workspace_roots?: string[];
   user_email?: string | null;
   transcript_path?: string | null;
+  parent_tool_call_id?: string;
 }
 
 export interface BeforeSubmitPromptInput extends HookInputBase {
@@ -143,6 +144,7 @@ export interface SubagentStopInput extends HookInputBase {
   tool_call_count?: number;
   loop_count?: number;
   parent_conversation_id?: string;
+  child_conversation_id?: string;
   /** Observed null — subagent transcript is not exposed via the hook. */
   agent_transcript_path?: string | null;
 }
@@ -262,6 +264,7 @@ export interface ConversationState {
   turns_started?: number;
   /** Number of turns already finalized; a thread with none may be a subagent's own. */
   turn_count: number;
+  parentToolCallId?: string;
   /** ISO timestamp of last update (for pruning). */
   updated: string;
 }

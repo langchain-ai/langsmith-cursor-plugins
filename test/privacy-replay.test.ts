@@ -15,8 +15,10 @@ import { MUTED_TRACE_CONTENT } from "@langchain/plugins-base/privacy";
 import type { TurnMode } from "../src/models/types.js";
 
 it("replays identical full/muted topology and nested ownership without content backfill", async () => {
-  const { finalized } = replayHookLog(join(process.cwd(), "test/fixtures/cursor-hooks.jsonl"));
-  const turn = finalized.find((t) => t.buffer.subagents.length)!;
+  const capture = join(process.cwd(), "test/fixtures/cursor-hooks-subagents.jsonl");
+  const turn = replayHookLog(capture).finalized.find((t) => t.buffer.subagents.length)!;
+  const [sub] = turn.buffer.subagents;
+  sub.tools = [{ ...sub.tools![0], error: "Command failed" }];
   const shapes = [];
   for (const mode of ["full", "metadata"] as const) {
     const { client, callSpy } = mockClient();
@@ -58,7 +60,7 @@ it("replays identical full/muted topology and nested ownership without content b
         expect(run.error).toBeUndefined();
         expect(run.tags).toEqual([]);
       }
-      expect(runs.filter((r) => r.run_type === "tool")).toHaveLength(turn.buffer.tools.length + 35);
+      expect(runs.filter((r) => r.run_type === "tool")).toHaveLength(turn.buffer.tools.length + 2);
       expect(runs.filter((r) => r.extra?.metadata?.status === "error").length).toBeGreaterThan(0);
     }
   }

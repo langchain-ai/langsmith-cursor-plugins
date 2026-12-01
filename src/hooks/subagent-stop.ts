@@ -17,9 +17,8 @@ export async function run(): Promise<void> {
 
   debug(`subagentStop ${input.subagent_type} (${input.subagent_id})`);
 
-  // Best-effort: recover the subagent's child conversation id and final answer
-  // from its transcript; reducer falls back to temporal linking.
-  const resolved = resolveSubagentTranscript(input.transcript_path, input.task);
+  // Best-effort: recover the subagent's tool calls and final answer from its own transcript.
+  const resolved = resolveSubagentTranscript(input.transcript_path, input.child_conversation_id);
   if (resolved) {
     debug(
       `resolved subagent transcript: child=${resolved.childConversationId}, ${resolved.toolCalls.length} tool call(s)`,
