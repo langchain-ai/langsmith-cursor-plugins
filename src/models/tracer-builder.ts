@@ -11,6 +11,7 @@ import type {
   SubagentStopInput,
   TracingState,
   TurnBuffer,
+  TurnMode,
   TurnOrigin,
 } from "./types.js";
 
@@ -38,11 +39,18 @@ export type CursorHookInput =
   | SubagentStopInput
   | StopInput;
 
+export type HookInputField = CursorHookInput extends infer T
+  ? T extends unknown
+    ? keyof T
+    : never
+  : never;
+
 export type NoteDetails = {
   input: CursorHookInput;
   time: number;
   origin: TurnOrigin;
   settings: BuilderSettings;
+  turnMode?: TurnMode;
 };
 
 export interface PostedRun {

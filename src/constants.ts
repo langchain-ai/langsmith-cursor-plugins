@@ -1,4 +1,5 @@
 import type { PromptCommand } from "@langchain/plugins-base/plugin";
+import type { HookInputField } from "./models/tracer-builder.js";
 
 /** Display name for the per-turn root (chain) run. */
 export const TURN_RUN_NAME = "Cursor Turn";
@@ -230,3 +231,39 @@ export const NOTE_EVENTS = {
   subagentStop: "subagentStop",
   stop: "stop",
 } as const;
+
+export const MUTED_MCP_ERROR_OUTPUT = '{"isError":true}';
+
+export const MUTED_NOTE_FIELDS: readonly HookInputField[] = [
+  "conversation_id",
+  "generation_id",
+  "model",
+  "session_id",
+  "hook_event_name",
+  "cursor_version",
+  "workspace_roots",
+  "user_email",
+  "transcript_path",
+  "parent_tool_call_id",
+  "parent_agent_id",
+  "parent_conversation_id",
+  "child_conversation_id",
+  "tool_name",
+  "tool_use_id",
+  "tool_call_id",
+  "duration",
+  "duration_ms",
+  "failure_type",
+  "status",
+  "loop_count",
+  "message_count",
+  "tool_call_count",
+  "subagent_id",
+  "subagent_type",
+  "subagent_model",
+  "is_parallel_worker",
+  "input_tokens",
+  "output_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+];
