@@ -77,6 +77,11 @@ export function startCloudTurnPoller(
   }
 
   async function poll(): Promise<void> {
+    if (openTurns().length === 0) {
+      endedAtMs.clear();
+      sent.clear();
+      return;
+    }
     const lookup = await lookupCloudTurn();
     if (lookup.status === "failed") return;
     const current = lookup.status === "turn" ? lookup.id : undefined;

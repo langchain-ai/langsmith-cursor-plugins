@@ -293,7 +293,7 @@ export const CLOUD_TURN_GRACE_MS = 10_000;
 
 export const CLOUD_API_WAIT_MS = 20_000;
 
-export const CURSOR_API_KEY_ENV_KEY = "CURSOR_API_KEY";
+export const CURSOR_API_KEY_ENV_KEY = "LANGSMITH_CURSOR_CLOUD_API_KEY";
 
 export const CURSOR_API_URL = "https://api.cursor.com";
 

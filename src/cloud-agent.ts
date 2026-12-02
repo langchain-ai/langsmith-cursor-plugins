@@ -23,8 +23,8 @@ function readMetadataOnce(path: string): Promise<string | null | undefined> {
       res.on("data", (chunk) => (body += chunk));
       res.on("end", () => {
         const status = res.statusCode ?? 0;
-        if (status >= 500) resolve(undefined);
-        else resolve(status === 200 ? body.trim() : null);
+        if (status === 200) resolve(body.trim());
+        else resolve(status === 404 ? null : undefined);
       });
     });
     req.on("timeout", () => req.destroy());

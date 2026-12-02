@@ -7,7 +7,9 @@ export interface FakeCloudAgent {
   socketPath: string;
   metadata: Record<string, string | undefined>;
   failing: boolean;
+  failStatus: number;
   stalling: boolean;
+  requests: number;
   close: () => Promise<void>;
 }
 
@@ -19,11 +21,14 @@ export async function fakeCloudAgent(
     socketPath,
     metadata,
     failing: false,
+    failStatus: 500,
     stalling: false,
+    requests: 0,
     close: async () => {},
   };
   const server: Server = createServer((req, res) => {
-    if (agent.failing) return res.writeHead(500).end();
+    agent.requests++;
+    if (agent.failing) return res.writeHead(agent.failStatus).end();
     if (agent.stalling) return res.writeHead(200).write("partial");
     const value = agent.metadata[req.url?.replace("/v1/meta-data/", "") ?? ""];
     res.writeHead(value === undefined ? 404 : 200).end(value ?? "");

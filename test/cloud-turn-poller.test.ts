@@ -48,45 +48,60 @@ afterEach(() => {
 });
 
 describe("cloud turn poller", () => {
-  it("closes an ended turn after a grace period, but not while the metadata API errors", async () => {
-    const agent = await fakeCloudAgent({
-      "agent/id": "bc-1",
-      "turn/id": "run-1",
-    });
+  it.each([500, 429])(
+    "closes an ended turn after a grace period, but not while the metadata API answers %i",
+    async (failStatus) => {
+      const agent = await fakeCloudAgent({
+        "agent/id": "bc-1",
+        "turn/id": "run-1",
+      });
+      agent.failStatus = failStatus;
+      vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
+      vi.stubEnv("LANGSMITH_CURSOR_CLOUD_API_KEY", "");
+      const { sent, stop } = startPoller([openTurn({ model: "m" })]);
+      let endedAfter = 0;
+
+      await wait(100);
+      agent.failing = true;
+      await wait(300);
+      expect(sent).toEqual([]);
+
+      agent.failing = false;
+      agent.metadata["turn/id"] = undefined;
+      endedAfter = Date.now();
+      await wait(40);
+      expect(sent).toEqual([]);
+      expect(await until(() => sent.length > 0, 1000)).toBe(true);
+      stop();
+      await agent.close();
+      expect(sent).toEqual([
+        expect.objectContaining({
+          hook_event_name: "stop",
+          conversation_id: "c1",
+          generation_id: "run-1",
+          model: "m",
+          workspace_roots: ["/repo-b"],
+        }),
+      ]);
+      expect(sent[0].cloud_turn_ended_ms).toBeLessThan(endedAfter + 100);
+    },
+  );
+
+  it("leaves the metadata API alone while no cloud turn is open", async () => {
+    const agent = await fakeCloudAgent({ "turn/id": "run-1" });
     vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
-    vi.stubEnv("CURSOR_API_KEY", "");
-    const { sent, stop } = startPoller([openTurn({ model: "m" })]);
-    let endedAfter = 0;
+    const { stop } = startPoller([]);
 
-    await wait(100);
-    agent.failing = true;
-    await wait(300);
-    expect(sent).toEqual([]);
-
-    agent.failing = false;
-    agent.metadata["turn/id"] = undefined;
-    endedAfter = Date.now();
-    await wait(40);
-    expect(sent).toEqual([]);
-    expect(await until(() => sent.length > 0, 1000)).toBe(true);
+    await wait(200);
     stop();
     await agent.close();
-    expect(sent).toEqual([
-      expect.objectContaining({
-        hook_event_name: "stop",
-        conversation_id: "c1",
-        generation_id: "run-1",
-        model: "m",
-        workspace_roots: ["/repo-b"],
-      }),
-    ]);
-    expect(sent[0].cloud_turn_ended_ms).toBeLessThan(endedAfter + 100);
+    expect(agent.requests).toBe(0);
   });
 
   it("closes a turn that ended before the poller ever saw it running", async () => {
     const agent = await fakeCloudAgent({ "turn/id": "run-2" });
     vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
-    vi.stubEnv("CURSOR_API_KEY", "");
+    vi.stubEnv("LANGSMITH_CURSOR_CLOUD_API_KEY", "");
     const { sent, stop } = startPoller([openTurn({ usage: { input_tokens: 42 } })]);
 
     expect(await until(() => sent.length > 0, 1000)).toBe(true);
@@ -98,7 +113,7 @@ describe("cloud turn poller", () => {
   it("waits for Cursor's API to report a turn's usage before closing it", async () => {
     const agent = await fakeCloudAgent({ "agent/id": "bc-1" });
     vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
-    vi.stubEnv("CURSOR_API_KEY", "key");
+    vi.stubEnv("LANGSMITH_CURSOR_CLOUD_API_KEY", "key");
     const usage: {
       runs: Array<{ id: string; usage: { inputTokens: number } }>;
     } = { runs: [] };
@@ -126,7 +141,7 @@ describe("cloud turn poller", () => {
   it("closes a turn with tracing off without asking Cursor's API for its prompt", async () => {
     const agent = await fakeCloudAgent({ "agent/id": "bc-1" });
     vi.stubEnv("CURSOR_AGENT_SOCKET", agent.socketPath);
-    vi.stubEnv("CURSOR_API_KEY", "key");
+    vi.stubEnv("LANGSMITH_CURSOR_CLOUD_API_KEY", "key");
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     const { sent, stop } = startPoller([openTurn({ tracingMode: "off" })]);

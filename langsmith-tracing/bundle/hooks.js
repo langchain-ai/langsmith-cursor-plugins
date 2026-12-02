@@ -24582,7 +24582,7 @@ var CLOUD_METADATA_ATTEMPTS = 2;
 var CLOUD_POLL_MS = 5e3;
 var CLOUD_TURN_GRACE_MS = 1e4;
 var CLOUD_API_WAIT_MS = 2e4;
-var CURSOR_API_KEY_ENV_KEY = "CURSOR_API_KEY";
+var CURSOR_API_KEY_ENV_KEY = "LANGSMITH_CURSOR_CLOUD_API_KEY";
 var CURSOR_API_URL = "https://api.cursor.com";
 var CURSOR_API_TIMEOUT_MS = 15e3;
 var CURSOR_API_PATHS = {
@@ -26286,10 +26286,10 @@ function readMetadataOnce(path3) {
       res.on("data", (chunk) => body += chunk);
       res.on("end", () => {
         const status = res.statusCode ?? 0;
-        if (status >= 500)
-          resolve17(void 0);
+        if (status === 200)
+          resolve17(body.trim());
         else
-          resolve17(status === 200 ? body.trim() : null);
+          resolve17(status === 404 ? null : void 0);
       });
     });
     req.on("timeout", () => req.destroy());
@@ -26423,6 +26423,11 @@ function startCloudTurnPoller(openTurns, send) {
     sent.add(runId);
   }
   async function poll() {
+    if (openTurns().length === 0) {
+      endedAtMs.clear();
+      sent.clear();
+      return;
+    }
     const lookup = await lookupCloudTurn();
     if (lookup.status === "failed")
       return;
