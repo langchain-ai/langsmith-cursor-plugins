@@ -36,6 +36,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:hooks
+      - if: runner.os == 'macOS'
+        run: pnpm exec vitest run test/setup-script.test.ts
 
   test:
     runs-on: ubuntu-latest

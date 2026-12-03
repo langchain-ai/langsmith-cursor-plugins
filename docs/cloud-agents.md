@@ -20,6 +20,14 @@ A team marketplace only reads this repository when it's imported, so cloud agent
 
 Cursor doesn't run a plugin's own hooks in cloud agents, only the hooks a repository lists in `.cursor/hooks.json`. Copy [hooks.json](cloud-agents/hooks.json) and [langsmith-cloud.sh](cloud-agents/langsmith-cloud.sh) into the `.cursor` folder of each repository your cloud agents work in, so its hooks find the installed plugin and run it.
 
+Or run this from the repository's root to add both, keeping any hooks you already have:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/langchain-ai/langsmith-cursor-plugins/main/scripts/setup-cloud-agents.sh | sh
+```
+
+To have a coding agent do it, give it [these steps](agent-setup.md).
+
 The script only runs the plugin on a cloud agent's machine, so anyone who opens the repository in desktop Cursor isn't traced twice. If the plugin is missing it does nothing and never holds up a prompt.
 
 ### 3. Add your settings as secrets
