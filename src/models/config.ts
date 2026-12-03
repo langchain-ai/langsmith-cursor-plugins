@@ -22,6 +22,7 @@ export interface Config {
   attachmentsEnabled: boolean;
   /** Recover the turn's system prompt from Cursor's DB (default on). */
   systemPromptEnabled: boolean;
+  cloudAgentEnabled: boolean;
   /** Override the Cursor state.vscdb path used for DB enrichment. */
   cursorDbPath?: string;
   /** Redact detected secrets from traced data before upload (default on). */
@@ -42,6 +43,7 @@ export interface CursorExtensions {
   system_prompt?: boolean;
   sweep_idle_minutes?: number;
   cursor_db_path?: string;
+  cloud_agent?: boolean;
 }
 
 export interface EnvBooleanOptions {

@@ -12,6 +12,7 @@ import {
   OFF_NOTES_WORKER_BYTES,
 } from "./constants.js";
 import { initLogger, warn } from "./logger.js";
+import { withCloudTurn } from "./cloud-agent.js";
 import { readLegacySessions } from "./legacy-sessions.js";
 import { noteForMode } from "./muted-notes.js";
 import { handlePromptSubmit } from "./prompt-control.js";
@@ -45,6 +46,7 @@ export async function sendCursorNote(
   turnMode: TurnMode,
   tracingMode?: TracingMode,
 ): Promise<void> {
+  if (config.cloudAgentEnabled) input = await withCloudTurn(input);
   const paths = tracerPaths(dirname(config.stateFilePath));
   const details: NoteDetails = {
     input,

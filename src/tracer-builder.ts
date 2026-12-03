@@ -5,13 +5,21 @@ import type {
   RunPost,
 } from "@langchain/plugins-base/tracer";
 import { metadataWithInherited } from "./captures.js";
-import { BUILDER_STATE_VERSION, CONVERSATION_MAX_AGE_MS, NOTE_EVENTS } from "./constants.js";
+import { isCloudRunId } from "./cloud-agent.js";
+import {
+  BUILDER_STATE_VERSION,
+  CLOUD_THOUGHT_ID_PATTERN,
+  CONVERSATION_MAX_AGE_MS,
+  NOTE_EVENTS,
+  OPENS_CLOUD_TURN,
+} from "./constants.js";
 import { addedLiveTool } from "./hooks/tool-hook.js";
 import { buildToolRuns, buildTurnRuns, turnRunId } from "./langsmith.js";
 import {
   reduceAfterAgentResponse,
   reduceAfterAgentThought,
   reduceBeforeSubmitPrompt,
+  reduceCloudRunId,
   reducePostToolUse,
   reducePostToolUseFailure,
   reduceSavedForUpload,
@@ -21,7 +29,7 @@ import {
   reduceSweep,
 } from "./reducer.js";
 import { mutedTranscript } from "./muted-notes.js";
-import { pruneOldConversations } from "./state.js";
+import { getTurnBuffer, ownEntry, pruneOldConversations } from "./state.js";
 import { resolveSubagentTranscript } from "./subagent-transcript.js";
 import { sweepTracingMode } from "./sweep.js";
 import { repositoryMetadata } from "./tracing-engine.js";
@@ -45,6 +53,7 @@ import type {
   AfterAgentThoughtInput,
   BeforeSubmitPromptInput,
   ConversationState,
+  HookInputBase,
   PostToolUseFailureInput,
   PostToolUseInput,
   StopInput,
@@ -63,6 +72,10 @@ function restoredState(saved: unknown): BuilderState {
   return candidate?.version === BUILDER_STATE_VERSION
     ? (candidate as BuilderState)
     : emptyBuilderState();
+}
+
+function cloudTurnStartMs(input: HookInputBase, time: number): number {
+  return Math.min(time, input.cloud_turn_started_ms ?? time);
 }
 
 export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, sink }) => {
@@ -157,6 +170,7 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
   function sendLiveTool(input: PostToolUseInput | PostToolUseFailureInput, details: NoteDetails) {
     const live = addedLiveTool(state.tracing, input);
     if (live === undefined || details.settings.captureHookOutputs) return;
+    if (isCloudRunId(live.buffer.generation_id) && !live.buffer.prompt) return;
     const { settings } = details;
     const buffer = withLockedMute(live.buffer, settings);
     const origin = buffer.origin ?? details.origin;
@@ -248,13 +262,60 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
       if (nowMs - posted.postedAtMs > CONVERSATION_MAX_AGE_MS) delete state.posted[id];
   }
 
+  function fileUnderCloudTurn(details: NoteDetails): NoteDetails {
+    const { input } = details;
+    if (!input.generation_id) return details;
+    const generationId = input.generation_id.replace(CLOUD_THOUGHT_ID_PATTERN, "$1");
+    const runId =
+      input.cloud_run_id ??
+      ownEntry(ownEntry(state.tracing, input.conversation_id)?.cloudRunIds, generationId);
+    if (input.cloud_run_id)
+      state.tracing = reduceCloudRunId(
+        state.tracing,
+        input.conversation_id,
+        generationId,
+        input.cloud_run_id,
+      );
+    return runId ? { ...details, input: { ...input, generation_id: runId } } : details;
+  }
+
+  function openCloudTurn(event: string, details: NoteDetails): void {
+    const { input, time, settings, origin } = details;
+    if (!isCloudRunId(input.generation_id) || !OPENS_CLOUD_TURN.has(event)) return;
+    const conversationId =
+      event === NOTE_EVENTS.subagentStart
+        ? ((input as SubagentStartInput).parent_conversation_id ?? input.conversation_id)
+        : input.conversation_id;
+    if (getTurnBuffer(state.tracing, conversationId, input.generation_id)) return;
+    state.tracing = reduceBeforeSubmitPrompt(
+      state.tracing,
+      {
+        ...input,
+        conversation_id: conversationId,
+        hook_event_name: NOTE_EVENTS.beforeSubmitPrompt,
+        prompt: "",
+      },
+      cloudTurnStartMs(input, time),
+      threadMode(conversationId, settings),
+      origin,
+    );
+  }
+
   function applyNote(event: string, details: NoteDetails, mode: HookNote["tracingMode"]): void {
     const { time } = details;
     const tracing = state.tracing;
     switch (event) {
       case NOTE_EVENTS.beforeSubmitPrompt: {
         const input = details.input as BeforeSubmitPromptInput;
-        state.tracing = reduceBeforeSubmitPrompt(tracing, input, time, mode, details.origin);
+        const opened = getTurnBuffer(tracing, input.conversation_id, input.generation_id);
+        if (opened && isCloudRunId(input.generation_id)) opened.prompt ||= input.prompt;
+        state.tracing = reduceBeforeSubmitPrompt(
+          tracing,
+          input,
+          cloudTurnStartMs(input, time),
+          mode,
+          details.origin,
+        );
         return;
       }
       case NOTE_EVENTS.postToolUse: {
@@ -306,7 +367,8 @@ export const createTranscriptBuilder: CreateTranscriptBuilder = ({ savedState, s
     turnOpen: () => Object.values(state.tracing).some(hasUnsentTurn),
     state: () => state,
     receiveNote: (note) => {
-      const details = note.details as NoteDetails;
+      const details = fileUnderCloudTurn(note.details as NoteDetails);
+      openCloudTurn(note.event, details);
       applyNote(note.event, details, note.tracingMode);
       sweepIdleTurns(details.input.conversation_id, details);
       forgetOldPosts(details.time);

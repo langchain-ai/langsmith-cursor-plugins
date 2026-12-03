@@ -14,6 +14,24 @@ var NODE_PATH_CACHE_FILE_NAME = "langsmith_node.json";
 var HOOK_CONTINUE_OUTPUT = `${JSON.stringify({ continue: true })}
 `;
 var OFF_NOTES_WORKER_BYTES = 10 * 1024 * 1024;
+var NOTE_EVENTS = {
+  sessionStart: "sessionStart",
+  beforeSubmitPrompt: "beforeSubmitPrompt",
+  postToolUse: "postToolUse",
+  postToolUseFailure: "postToolUseFailure",
+  afterAgentResponse: "afterAgentResponse",
+  afterAgentThought: "afterAgentThought",
+  subagentStart: "subagentStart",
+  subagentStop: "subagentStop",
+  stop: "stop"
+};
+var OPENS_CLOUD_TURN = /* @__PURE__ */ new Set([
+  NOTE_EVENTS.postToolUse,
+  NOTE_EVENTS.postToolUseFailure,
+  NOTE_EVENTS.afterAgentResponse,
+  NOTE_EVENTS.afterAgentThought,
+  NOTE_EVENTS.subagentStart
+]);
 
 // dist/src/logger.js
 import { appendFileSync, mkdirSync, statSync, renameSync } from "node:fs";

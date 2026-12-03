@@ -76,7 +76,7 @@ function parseRedactExtraRules(value: unknown): CommonRedactRule[] | undefined {
 function cursorExtensions(raw: Record<string, unknown> | undefined): CursorExtensions {
   const extensions: CursorExtensions = {};
   if (!raw) return extensions;
-  for (const field of ["attachments", "system_prompt"] as const) {
+  for (const field of ["attachments", "system_prompt", "cloud_agent"] as const) {
     if (!Object.hasOwn(raw, field)) continue;
     if (typeof raw[field] === "boolean") extensions[field] = raw[field];
     else logError(`Invalid Cursor config extension ${field}; ignoring field.`);
@@ -214,6 +214,8 @@ export function loadConfig(options?: { cwd?: string }): Config {
     parseBoolean(getEnv("SYSTEM_PROMPT")) ??
     fromFiles("system_prompt") ??
     true;
+  const cloudAgentEnabled =
+    parseBoolean(getEnv("CLOUD_AGENT")) ?? fromFiles("cloud_agent") ?? false;
   const sweepIdleMinutes =
     parsePositiveNumber(getEnv("SWEEP_IDLE_MINUTES")) ??
     fromFiles("sweep_idle_minutes") ??
@@ -250,6 +252,7 @@ export function loadConfig(options?: { cwd?: string }): Config {
     customMetadata,
     attachmentsEnabled,
     systemPromptEnabled,
+    cloudAgentEnabled,
     cursorDbPath,
     redact,
     redactExtraRules: common.redact_extra_rules,
