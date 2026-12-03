@@ -83,6 +83,10 @@ A project can override these settings in `<project>/.cursor/langsmith.json` or `
 
 > **Read a repository's tracing config before you trust it.** A cloned repository can switch tracing on and send your prompts and files to someone else's server. Review its `.cursor/langsmith.json` and `langsmith-plugins.json` first. Cursor's own `.cursor/hooks.json` can run commands, so read that one too.
 
+### Cursor cloud agents
+
+Tracing [cloud agents](https://cursor.com/docs/cloud-agent) is experimental and off by default. Check out the [README](docs/cloud-agents.md) to set it up.
+
 ## What gets traced
 
 Each prompt and the agent's work on it becomes one trace, and a conversation's traces are grouped into one LangSmith thread:
@@ -139,7 +143,7 @@ Each setting has a config file key and an environment variable. The environment 
 | `redact_extra_rules`   | `LANGSMITH_CURSOR_REDACT_EXTRA`       | Extra patterns to strip                                                                                                                                                             | none                              |
 | `attachments`          | `LANGSMITH_CURSOR_ATTACHMENTS`        | Includes images attached to prompts                                                                                                                                                 | `true`                            |
 | `system_prompt`        | `LANGSMITH_CURSOR_SYSTEM_PROMPT`      | Includes the system prompt                                                                                                                                                          | `true`                            |
-| `cloud_agent`          | `LANGSMITH_CURSOR_CLOUD_AGENT`        | Traces Cursor cloud agents                                                                                                                                                          | `false`                           |
+| `cloud_agent`          | `LANGSMITH_CURSOR_CLOUD_AGENT`        | Traces Cursor cloud agents, [experimental](docs/cloud-agents.md)                                                                                                                    | `false`                           |
 | `metadata`             | `LANGSMITH_CURSOR_METADATA`           | Custom fields on every run                                                                                                                                                          | none                              |
 | `replicas`             | `LANGSMITH_CURSOR_RUNS_ENDPOINTS`     | Send the same trace somewhere else too                                                                                                                                              | none                              |
 | `strict_auth`          | `LANGSMITH_CURSOR_STRICT_AUTH`        | Hold back prompts until you sign in again                                                                                                                                           | `false`                           |

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HookNote, RunPatch, RunPost } from "@langchain/plugins-base/tracer";
+import { openCloudTurns } from "../src/cloud-turn-poller.js";
 import { resolveTurnSteps } from "../src/conversation-steps.js";
 import { loadConfig } from "../src/config.js";
 import { buildTurnRuns, toolRunId, turnRunId } from "../src/langsmith.js";
@@ -10,7 +11,11 @@ import { readLegacySessions } from "../src/legacy-sessions.js";
 import { reduceBeforeSubmitPrompt, reducePostToolUse } from "../src/reducer.js";
 import { createTranscriptBuilder } from "../src/tracer-builder.js";
 import { setThreadTracingMode } from "../src/tracing-policy.js";
-import type { BuilderSettings, CursorHookInput } from "../src/models/tracer-builder.js";
+import type {
+  BuilderSettings,
+  BuilderState,
+  CursorHookInput,
+} from "../src/models/tracer-builder.js";
 import type { BeforeSubmitPromptInput, PostToolUseInput } from "../src/models/types.js";
 import { MINUTE, T0 } from "./utils/state.js";
 import { replayHookLog } from "./utils/replay.js";
@@ -323,6 +328,13 @@ describe("Cursor cloud agent notes", () => {
       T0 + 500,
     );
     send(cloud(tool("6ee5d291-8c0e-4800-80ae-7bbff1398055", "t1")), T0 + 1_000);
+    expect(openCloudTurns(new Map([["/repo", builder.state() as BuilderState]]))).toEqual([
+      {
+        workspace: "/repo",
+        conversationId: "c1",
+        buffer: expect.objectContaining({ generation_id: RUN }),
+      },
+    ]);
     send(stop(RUN), T0 + 2_000);
 
     const runs = runPosts(posts);
@@ -422,5 +434,31 @@ describe("Cursor cloud agent notes", () => {
     const root = runPosts(posts).find((run) => run.run_type === "chain")!;
     expect(JSON.stringify(root.inputs)).toContain('"hi"');
     expect(Date.parse(root.start_time)).toBe(T0 - 5_000);
+  });
+
+  it("traces a first turn with no prompt hook in full once the closing note brings its prompt", () => {
+    vi.stubEnv(
+      "LANGSMITH_CURSOR_PRIVACY_FILE",
+      join(mkdtempSync(join(tmpdir(), "cloud ")), "p.json"),
+    );
+    const { posts, send } = fakeBuilder();
+    send(cloud(tool("g1", "t1")), T0);
+    expect(posts).toEqual([]);
+
+    send(
+      {
+        ...stop(RUN),
+        cloud_prompt: "CLOUD PROMPT",
+        cloud_reply: "CLOUD REPLY",
+        cloud_turn_ended_ms: T0 + 3_000,
+      },
+      T0 + 20_000,
+    );
+    const root = posts.find((run) => run.run_type === "chain")!;
+    expect(JSON.stringify(root.inputs)).toContain("CLOUD PROMPT");
+    expect(JSON.stringify(root.outputs)).toContain("CLOUD REPLY");
+    expect(root.tracingMode).toBe("full");
+    expect(Date.parse(root.end_time!)).toBe(T0 + 3_000);
+    vi.unstubAllEnvs();
   });
 });

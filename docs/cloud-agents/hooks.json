@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh before-submit-prompt",
+        "timeout": 15
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh after-agent-response"
+      }
+    ],
+    "afterAgentThought": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh after-agent-thought"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh post-tool-use"
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh post-tool-use-failure"
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh subagent-start"
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh subagent-stop"
+      }
+    ],
+    "stop": [
+      {
+        "command": "sh .cursor/langsmith-cloud.sh stop"
+      }
+    ]
+  }
+}

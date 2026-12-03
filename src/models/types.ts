@@ -41,6 +41,9 @@ export interface HookInputBase {
   parent_agent_id?: string;
   cloud_run_id?: string;
   cloud_turn_started_ms?: number;
+  cloud_prompt?: string;
+  cloud_reply?: string;
+  cloud_turn_ended_ms?: number;
 }
 
 export interface BeforeSubmitPromptInput extends HookInputBase {
@@ -272,6 +275,24 @@ export interface ConversationState {
   unlinkedSubagent?: boolean;
   /** ISO timestamp of last update (for pruning). */
   updated: string;
+}
+
+export type CloudTurnLookup =
+  | { status: "turn"; id: string }
+  | { status: "none" }
+  | { status: "failed" };
+
+export interface CloudTurnDetails {
+  prompt?: string;
+  reply?: string;
+  usage?: UsageFields;
+  status?: string;
+}
+
+export interface OpenCloudTurn {
+  workspace: string;
+  conversationId: string;
+  buffer: TurnBuffer;
 }
 
 export interface TracingState {

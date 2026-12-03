@@ -24572,11 +24572,34 @@ var CLOUD_AGENT_SOCKET_ENV_KEY = "CURSOR_AGENT_SOCKET";
 var CLOUD_AGENT_DEFAULT_SOCKET = "/run/cursor/api.sock";
 var CLOUD_METADATA_PATHS = {
   turnId: "/v1/meta-data/turn/id",
-  turnStartedAt: "/v1/meta-data/turn/started-at"
+  turnStartedAt: "/v1/meta-data/turn/started-at",
+  agentId: "/v1/meta-data/agent/id"
 };
 var CLOUD_RUN_ID_PREFIX = "run-";
 var CLOUD_THOUGHT_ID_PATTERN = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-\d+-[a-z0-9]+$/;
 var CLOUD_METADATA_TIMEOUT_MS = 1e3;
+var CLOUD_METADATA_ATTEMPTS = 2;
+var CLOUD_POLL_MS = 5e3;
+var CLOUD_TURN_GRACE_MS = 1e4;
+var CLOUD_API_WAIT_MS = 2e4;
+var CURSOR_API_KEY_ENV_KEY = "LANGSMITH_CURSOR_CLOUD_API_KEY";
+var CURSOR_API_URL = "https://api.cursor.com";
+var CURSOR_API_TIMEOUT_MS = 15e3;
+var CURSOR_API_PATHS = {
+  runs: (agentId) => `/v1/agents/${agentId}/runs`,
+  conversation: (agentId) => `/v0/agents/${agentId}/conversation`,
+  usage: (agentId) => `/v1/agents/${agentId}/usage`
+};
+var CURSOR_MESSAGE_TYPES = {
+  user: "user_message",
+  assistant: "assistant_message"
+};
+var CURSOR_RUN_STOP_STATUSES = {
+  ERROR: "error",
+  FAILED: "error",
+  CANCELLED: "aborted",
+  EXPIRED: "aborted"
+};
 var OPENS_CLOUD_TURN = /* @__PURE__ */ new Set([
   NOTE_EVENTS.postToolUse,
   NOTE_EVENTS.postToolUseFailure,
@@ -26263,10 +26286,10 @@ function readMetadataOnce(path3) {
       res.on("data", (chunk) => body += chunk);
       res.on("end", () => {
         const status = res.statusCode ?? 0;
-        if (status >= 500)
-          resolve17(void 0);
+        if (status === 200)
+          resolve17(body.trim());
         else
-          resolve17(status === 200 ? body.trim() : null);
+          resolve17(status === 404 ? null : void 0);
       });
     });
     req.on("timeout", () => req.destroy());
@@ -26274,6 +26297,18 @@ function readMetadataOnce(path3) {
     req.on("close", () => resolve17(void 0));
     req.end();
   });
+}
+async function readCloudMetadata(path3) {
+  let value;
+  for (let attempt = 0; attempt < CLOUD_METADATA_ATTEMPTS && value === void 0; attempt++)
+    value = await readMetadataOnce(path3);
+  return value;
+}
+async function lookupCloudTurn() {
+  const id = await readCloudMetadata(CLOUD_METADATA_PATHS.turnId);
+  if (id === void 0)
+    return { status: "failed" };
+  return isCloudRunId(id) ? { status: "turn", id } : { status: "none" };
 }
 async function withCloudTurn(input) {
   if (input.hook_event_name === NOTE_EVENTS.stop)
@@ -26290,6 +26325,139 @@ async function withCloudTurn(input) {
     cloud_run_id: id,
     ...startedSeconds > 0 ? { cloud_turn_started_ms: startedSeconds * 1e3 } : {}
   };
+}
+
+// dist/src/cursor-cloud-api.js
+async function getJson(path3, apiKey) {
+  const res = await fetch(`${CURSOR_API_URL}${path3}`, {
+    headers: { authorization: `Basic ${Buffer.from(`${apiKey}:`).toString("base64")}` },
+    signal: AbortSignal.timeout(CURSOR_API_TIMEOUT_MS)
+  });
+  if (!res.ok)
+    throw new Error(`Cursor API returned ${res.status} for ${path3}`);
+  return await res.json();
+}
+function toUsage(usage) {
+  return {
+    input_tokens: usage.inputTokens ?? 0,
+    output_tokens: usage.outputTokens ?? 0,
+    cache_read_tokens: usage.cacheReadTokens ?? 0,
+    cache_write_tokens: usage.cacheWriteTokens ?? 0
+  };
+}
+function exchange(messages, turnIndex) {
+  const starts = messages.flatMap((m, i) => m.type === CURSOR_MESSAGE_TYPES.user ? [i] : []);
+  const start = starts[turnIndex];
+  if (start === void 0)
+    return {};
+  const replies = messages.slice(start + 1, starts[turnIndex + 1]).filter((m) => m.type === CURSOR_MESSAGE_TYPES.assistant);
+  return { prompt: messages[start].text, reply: replies.at(-1)?.text };
+}
+async function cloudTurnDetails(agentId, runId, apiKey) {
+  const id = encodeURIComponent(agentId);
+  const [runs, conversation, usage] = await Promise.all([
+    getJson(CURSOR_API_PATHS.runs(id), apiKey),
+    getJson(CURSOR_API_PATHS.conversation(id), apiKey),
+    getJson(CURSOR_API_PATHS.usage(id), apiKey)
+  ]);
+  const ordered = [...runs.items ?? []].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const turnIndex = ordered.findIndex((run) => run.id === runId);
+  const runUsage = usage.runs?.find((run) => run.id === runId)?.usage;
+  const status = CURSOR_RUN_STOP_STATUSES[ordered[turnIndex]?.status?.toUpperCase() ?? ""];
+  return {
+    ...turnIndex < 0 ? {} : exchange(conversation.messages ?? [], turnIndex),
+    ...runUsage === void 0 ? {} : { usage: toUsage(runUsage) },
+    ...status === void 0 ? {} : { status }
+  };
+}
+
+// dist/src/cloud-turn-poller.js
+function openCloudTurns(states) {
+  return [...states].flatMap(([workspace, { tracing }]) => Object.entries(tracing).flatMap(([conversationId, conversation]) => Object.values(conversation.turns).filter((buffer) => isCloudRunId(buffer.generation_id) && buffer.sweptAtMs === void 0).map((buffer) => ({ workspace, conversationId, buffer }))));
+}
+function startCloudTurnPoller(openTurns, send) {
+  const endedAtMs = /* @__PURE__ */ new Map();
+  const sent = /* @__PURE__ */ new Set();
+  let agentId;
+  let warnedMissingKey = false;
+  let polling = false;
+  async function settledDetails(runId, endedForMs) {
+    const apiKey = process.env[CURSOR_API_KEY_ENV_KEY];
+    if (!apiKey) {
+      if (!warnedMissingKey)
+        warn(`${CURSOR_API_KEY_ENV_KEY} is not set, so cloud turns have no prompt, reply or usage`);
+      warnedMissingKey = true;
+      return {};
+    }
+    const waitedLongEnough = endedForMs >= CLOUD_TURN_GRACE_MS + CLOUD_API_WAIT_MS;
+    try {
+      agentId ??= await readCloudMetadata(CLOUD_METADATA_PATHS.agentId) ?? void 0;
+      if (!agentId)
+        throw new Error("the cloud agent has no id yet");
+      const details = await cloudTurnDetails(agentId, runId, apiKey);
+      return details.usage !== void 0 || waitedLongEnough ? details : void 0;
+    } catch (err) {
+      warn(`Could not read cloud turn ${runId} from Cursor's API yet: ${err}`);
+      return waitedLongEnough ? {} : void 0;
+    }
+  }
+  async function finish({ workspace, conversationId, buffer }, endedAt) {
+    const runId = buffer.generation_id;
+    const endedForMs = Date.now() - endedAt;
+    const details = buffer.tracingMode === "off" ? {} : await settledDetails(runId, endedForMs);
+    if (details === void 0)
+      return;
+    debug(`cloud turn ${runId} ended; closing it`);
+    await send({
+      hook_event_name: NOTE_EVENTS.stop,
+      conversation_id: conversationId,
+      generation_id: runId,
+      model: buffer.model ?? "",
+      status: details.status ?? "completed",
+      workspace_roots: [workspace],
+      ...details.usage ?? buffer.usage,
+      ...details.prompt === void 0 ? {} : { cloud_prompt: details.prompt },
+      ...details.reply === void 0 ? {} : { cloud_reply: details.reply },
+      cloud_turn_ended_ms: endedAt
+    });
+    sent.add(runId);
+  }
+  async function poll() {
+    if (openTurns().length === 0) {
+      endedAtMs.clear();
+      sent.clear();
+      return;
+    }
+    const lookup = await lookupCloudTurn();
+    if (lookup.status === "failed")
+      return;
+    const current = lookup.status === "turn" ? lookup.id : void 0;
+    const open4 = openTurns();
+    const openIds = new Set(open4.map((turn) => turn.buffer.generation_id));
+    for (const runId of endedAtMs.keys())
+      if (!openIds.has(runId) || runId === current)
+        endedAtMs.delete(runId);
+    for (const runId of sent)
+      if (!openIds.has(runId))
+        sent.delete(runId);
+    for (const turn of open4) {
+      const runId = turn.buffer.generation_id;
+      if (runId === current || sent.has(runId))
+        continue;
+      const endedAt = endedAtMs.get(runId) ?? Date.now();
+      endedAtMs.set(runId, endedAt);
+      if (Date.now() - endedAt >= CLOUD_TURN_GRACE_MS)
+        await finish(turn, endedAt);
+    }
+  }
+  const timer = setInterval(() => {
+    if (polling)
+      return;
+    polling = true;
+    poll().catch((err) => warn(`Cloud turn poller failed: ${err}`)).finally(() => polling = false);
+  }, CLOUD_POLL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 // dist/src/legacy-sessions.js
@@ -29431,6 +29599,11 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
   }
   function stopTurn(input, details, mode) {
     const { conversation_id: conversationId, generation_id: generationId } = input;
+    const opened = getTurnBuffer(state.tracing, conversationId, generationId);
+    if (opened) {
+      opened.prompt ||= input.cloud_prompt;
+      opened.finalText ??= input.cloud_reply;
+    }
     const { state: next, buffer, turnNum } = reduceStop(state.tracing, input, details.time);
     state.tracing = next;
     if (buffer === void 0 || buffer.tracingMode === "off")
@@ -29441,7 +29614,7 @@ var createTranscriptBuilder = ({ savedState, sink }) => {
       buffer: { ...buffer, tracingMode },
       turnNum,
       origin: details.origin,
-      savedAtMs: details.time,
+      savedAtMs: input.cloud_turn_ended_ms ?? details.time,
       enrich: true
     };
     if (mode === "off")
@@ -29814,8 +29987,7 @@ async function sendNote() {
   if (config)
     await sendChatNote(input, config);
 }
-async function sendStopNote() {
-  const input = await readStdin();
+async function sendStop(input) {
   const config = initHook(input.workspace_roots?.[0]);
   if (config)
     await sendChatNote(input, config);
@@ -29823,6 +29995,9 @@ async function sendStopNote() {
     const offConfig = loadConfig({ cwd: input.workspace_roots?.[0] });
     await sendCursorNote(noteForMode(input, "off"), offConfig, "off", "off");
   }
+}
+async function sendStopNote() {
+  await sendStop(await readStdin());
 }
 var NOTE_RUNNERS = {
   ...Object.fromEntries(Object.values(BINARY_HOOK_EVENTS).map((name) => [name, sendNote])),
@@ -29833,14 +30008,22 @@ async function runTracerWorker(cwd) {
   const config = loadConfig({ cwd });
   initLogger(config.debug);
   const legacySessions = await readLegacySessions(config);
+  const builders = /* @__PURE__ */ new Map();
+  const openTurns = () => openCloudTurns(new Map([...builders].map(([workspace, builder]) => [workspace, builder.state()])));
+  const stopPoller = config.cloudAgentEnabled ? startCloudTurnPoller(openTurns, sendStop) : void 0;
   await startTracerWorker({
     agentStateFolder: dirname22(config.stateFilePath),
     integration: LS_INTEGRATION,
     version: PLUGIN_VERSION,
     credentials: writerOptions(config, config.project),
-    createBuilder: createTranscriptBuilder,
+    createBuilder: (context) => {
+      const builder = createTranscriptBuilder(context);
+      builders.set(context.sessionId, builder);
+      return builder;
+    },
     readLegacySessions: () => legacySessions
   });
+  stopPoller?.();
 }
 
 // dist/src/hooks/registry.js
