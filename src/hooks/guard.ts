@@ -17,32 +17,20 @@
  *
  * Invoked as: node ./bundle/guard.js <hook-name>
  */
-import { spawnSync } from "node:child_process";
 import { HOOK_CONTINUE_OUTPUT } from "../constants.js";
 import { error } from "../logger.js";
 import { MIN_NODE, nodeTooOld } from "../utils/node-version.js";
-import { resolveLoginShellNode } from "../utils/login-shell-node.js";
+import { handOffToLoginShellNode } from "../utils/login-shell-node.js";
 
 const hookName = process.argv[2];
 
-// Re-run this guard under the login shell's Node. The environment marker makes
-// the handoff one-shot even if the two executable paths differ only by symlink.
-if (!process.env.LANGSMITH_CURSOR_NODE_HANDOFF && nodeTooOld(process.versions.node)) {
-  const loginShellNode = resolveLoginShellNode();
-  if (loginShellNode && loginShellNode !== process.execPath) {
-    try {
-      const result = spawnSync(loginShellNode, process.argv.slice(1), {
-        env: { ...process.env, LANGSMITH_CURSOR_NODE_HANDOFF: "1" },
-        stdio: "inherit",
-      });
-      if (result.error) throw result.error;
-      process.exit(result.status ?? 0);
-    } catch {
-      // Best effort: a stale or non-executable result should not prevent the
-      // current Node from reaching the version check below.
-    }
-  }
-}
+// Re-run this guard under the login shell's Node when this one is too old.
+const handedOff = handOffToLoginShellNode(process.argv, {
+  nodeVersion: process.versions.node,
+  execPath: process.execPath,
+  env: process.env,
+});
+if (handedOff !== undefined) process.exit(handedOff);
 
 if (nodeTooOld(process.versions.node)) {
   const msg =
