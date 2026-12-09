@@ -17,59 +17,13 @@
  *
  * Invoked as: node ./bundle/guard.js <hook-name>
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { userInfo } from "node:os";
+import { spawnSync } from "node:child_process";
 import { HOOK_CONTINUE_OUTPUT } from "../constants.js";
 import { error } from "../logger.js";
 import { MIN_NODE, nodeTooOld } from "../utils/node-version.js";
-import {
-  isNodePathValid,
-  readCachedNodePath,
-  writeCachedNodePath,
-} from "../utils/node-path-cache.js";
+import { resolveLoginShellNode } from "../utils/login-shell-node.js";
 
 const hookName = process.argv[2];
-
-/**
- * Resolve the Node binary selected by the current user's login shell. Cursor
- * is commonly launched without the PATH changes made by nvm, mise, or asdf,
- * so the Node which starts this guard may not be the Node used in a terminal.
- */
-function resolveLoginShellNode(): string | undefined {
-  const cachedNode = readCachedNodePath();
-  if (cachedNode === null) return undefined;
-  if (cachedNode && isNodePathValid(cachedNode)) return cachedNode;
-
-  try {
-    const loginShell = userInfo().shell || process.env.SHELL || "/bin/sh";
-    const shellName = loginShell.split("/").pop();
-    const marker = "__LANGSMITH_SHELL_NODE_EXECUTABLE__";
-    const probe = `node -e 'process.stdout.write("${marker}" + process.execPath + "\\n")'`;
-    const shellArgs =
-      shellName === "fish"
-        ? ["--login", "--interactive", "--command", probe]
-        : shellName === "bash" || shellName === "zsh" || shellName === "ksh"
-          ? ["-l", "-i", "-c", probe]
-          : ["-l", "-c", probe];
-
-    // Shell startup files sometimes print messages. Only accept text following
-    // our marker, and suppress startup stderr so it cannot pollute hook output.
-    const output = execFileSync(loginShell, shellArgs, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 10_000,
-    });
-    const markedLine = output.split(/\r?\n/).find((line) => line.includes(marker));
-    const executable = markedLine?.slice(markedLine.indexOf(marker) + marker.length).trim();
-    if (executable) writeCachedNodePath(executable);
-    return executable || undefined;
-  } catch {
-    writeCachedNodePath(null);
-    // Best effort: if login-shell resolution fails, continue with the Node
-    // which Cursor used to launch this guard and let the version check explain.
-    return undefined;
-  }
-}
 
 // Re-run this guard under the login shell's Node. The environment marker makes
 // the handoff one-shot even if the two executable paths differ only by symlink.

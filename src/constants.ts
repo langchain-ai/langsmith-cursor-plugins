@@ -149,8 +149,6 @@ export const LEGACY_TRACING_POLICY_FILE_NAME = "langsmith-state.privacy.json";
 
 export const HOOK_LOG_FILE_NAME = "langsmith_hook.log";
 
-export const NODE_PATH_CACHE_FILE_NAME = "langsmith_node.json";
-
 export const HOOK_CONTINUE_OUTPUT = `${JSON.stringify({ continue: true })}\n`;
 
 export const ENGINE_WORKER_COMMAND = "engine-worker";
