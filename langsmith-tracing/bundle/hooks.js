@@ -24678,7 +24678,7 @@ function parseJson(value) {
 }
 
 // dist/src/config.js
-var LS_INTEGRATION_VERSION = true ? "0.8.1" : process.env.LANGSMITH_CURSOR_INTEGRATION_VERSION || void 0;
+var LS_INTEGRATION_VERSION = true ? "0.8.2" : process.env.LANGSMITH_CURSOR_INTEGRATION_VERSION || void 0;
 var PLUGIN_VERSION = LS_INTEGRATION_VERSION ?? DEVELOPMENT_VERSION;
 function isRedactRule(rule) {
   if (typeof rule !== "object" || rule === null)
