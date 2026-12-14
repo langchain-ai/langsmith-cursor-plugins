@@ -1,6 +1,6 @@
 {
   "name": "@langchain/langsmith-cursor-plugins",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Cursor plugin for LangSmith tracing",
   "type": "module",
   "scripts": {
