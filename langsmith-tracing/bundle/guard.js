@@ -1,16 +1,12 @@
 #!/usr/bin/env node
 
-// dist/src/hooks/guard.js
-import { execFileSync, spawnSync as spawnSync2 } from "node:child_process";
-import { userInfo } from "node:os";
-
 // dist/src/constants.js
 var MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 var MAX_LOG_BYTES = 5 * 1024 * 1024;
 var LINE_READ_CHUNK_BYTES = 64 * 1024;
 var CONVERSATION_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
 var HOOK_LOG_FILE_NAME = "langsmith_hook.log";
-var NODE_PATH_CACHE_FILE_NAME = "langsmith_node.json";
+var NODE_PROBE_FAILURE_FILE_NAME = "langsmith_node_probe_failed.json";
 var HOOK_CONTINUE_OUTPUT = `${JSON.stringify({ continue: true })}
 `;
 var OFF_NOTES_WORKER_BYTES = 10 * 1024 * 1024;
@@ -73,46 +69,73 @@ function nodeTooOld(version, min = MIN_NODE) {
   return (Number.isFinite(minor) ? minor : 0) < min[1];
 }
 
-// dist/src/utils/node-path-cache.js
-import { spawnSync } from "node:child_process";
+// dist/src/utils/login-shell-node.js
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync as mkdirSync2, readFileSync, renameSync as renameSync2, unlinkSync, writeFileSync } from "node:fs";
-import { homedir as homedir2 } from "node:os";
+import { homedir as homedir2, userInfo } from "node:os";
 import { dirname as dirname2, join } from "node:path";
-var NODE_PATH_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
-var NODE_PATH_VALIDATION_TIMEOUT_MS = 1e4;
-function nodePathCacheFile() {
-  return join(homedir2(), ".cursor", NODE_PATH_CACHE_FILE_NAME);
+var LOGIN_SHELL_NODE_MARKER = "__LANGSMITH_SHELL_NODE_EXECUTABLE__";
+var LOGIN_SHELL_TIMEOUT_MS = 1e4;
+var NODE_PROBE_FAILURE_TTL_MS = 60 * 60 * 1e3;
+var NODE_HANDOFF_ENV = "LANGSMITH_CURSOR_NODE_HANDOFF";
+function probeFailureFile() {
+  return join(homedir2(), ".cursor", NODE_PROBE_FAILURE_FILE_NAME);
 }
-function readCachedNodePath(cacheFile = nodePathCacheFile(), now = Date.now()) {
+function resolveLoginShellNode(loginShell = userInfo().shell || process.env.SHELL || "/bin/sh", failureFile = probeFailureFile(), now = Date.now()) {
+  if (recentProbeFailure(failureFile, now))
+    return void 0;
   try {
-    const cache = JSON.parse(readFileSync(cacheFile, "utf8"));
-    const expireAt = typeof cache.expire_at === "string" ? Date.parse(cache.expire_at) : NaN;
-    if (cache.node_path !== null && (typeof cache.node_path !== "string" || !cache.node_path) || !Number.isFinite(expireAt) || expireAt <= now || expireAt > now + NODE_PATH_CACHE_TTL_MS) {
+    const shellName = loginShell.split("/").pop();
+    const probe = `node -e 'process.stdout.write("${LOGIN_SHELL_NODE_MARKER}" + process.execPath + "\\n")'`;
+    const shellArgs = shellName === "fish" ? ["--login", "--interactive", "--command", probe] : shellName === "bash" || shellName === "zsh" || shellName === "ksh" ? ["-l", "-i", "-c", probe] : ["-l", "-c", probe];
+    const output = execFileSync(loginShell, shellArgs, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: LOGIN_SHELL_TIMEOUT_MS
+    });
+    const markedLine = output.split(/\r?\n/).find((line) => line.includes(LOGIN_SHELL_NODE_MARKER));
+    const executable = markedLine?.slice(markedLine.indexOf(LOGIN_SHELL_NODE_MARKER) + LOGIN_SHELL_NODE_MARKER.length).trim();
+    if (executable)
+      return executable;
+  } catch {
+  }
+  recordProbeFailure(failureFile, now);
+  return void 0;
+}
+function handOffToLoginShellNode(argv, current, loginShell) {
+  if (current.env[NODE_HANDOFF_ENV] || !nodeTooOld(current.nodeVersion))
+    return void 0;
+  const loginShellNode = resolveLoginShellNode(loginShell);
+  if (!loginShellNode || loginShellNode === current.execPath)
+    return void 0;
+  try {
+    const result = spawnSync(loginShellNode, argv.slice(1), {
+      env: { ...current.env, [NODE_HANDOFF_ENV]: "1" },
+      stdio: "inherit"
+    });
+    if (result.error)
       return void 0;
-    }
-    return cache.node_path;
+    return result.status ?? 0;
   } catch {
     return void 0;
   }
 }
-function isNodePathValid(nodePath, spawn = spawnSync) {
+function recentProbeFailure(failureFile, now) {
   try {
-    const result = spawn(nodePath, ["--version"], { timeout: NODE_PATH_VALIDATION_TIMEOUT_MS });
-    return !result.error && result.status === 0;
+    const value = JSON.parse(readFileSync(failureFile, "utf8"));
+    const expireAt = typeof value.expire_at === "string" ? Date.parse(value.expire_at) : NaN;
+    return Number.isFinite(expireAt) && expireAt > now && expireAt <= now + NODE_PROBE_FAILURE_TTL_MS;
   } catch {
     return false;
   }
 }
-function writeCachedNodePath(nodePath, cacheFile = nodePathCacheFile(), now = Date.now()) {
-  const temporaryFile = `${cacheFile}.${process.pid}.${now}.tmp`;
+function recordProbeFailure(failureFile, now) {
+  const temporaryFile = `${failureFile}.${process.pid}.${now}.tmp`;
   try {
-    mkdirSync2(dirname2(cacheFile), { recursive: true });
-    const cache = {
-      node_path: nodePath,
-      expire_at: new Date(now + NODE_PATH_CACHE_TTL_MS).toISOString()
-    };
-    writeFileSync(temporaryFile, JSON.stringify(cache) + "\n", { mode: 384 });
-    renameSync2(temporaryFile, cacheFile);
+    mkdirSync2(dirname2(failureFile), { recursive: true });
+    const expireAt = new Date(now + NODE_PROBE_FAILURE_TTL_MS).toISOString();
+    writeFileSync(temporaryFile, JSON.stringify({ expire_at: expireAt }) + "\n", { mode: 384 });
+    renameSync2(temporaryFile, failureFile);
   } catch {
     try {
       unlinkSync(temporaryFile);
@@ -123,48 +146,13 @@ function writeCachedNodePath(nodePath, cacheFile = nodePathCacheFile(), now = Da
 
 // dist/src/hooks/guard.js
 var hookName = process.argv[2];
-function resolveLoginShellNode() {
-  const cachedNode = readCachedNodePath();
-  if (cachedNode === null)
-    return void 0;
-  if (cachedNode && isNodePathValid(cachedNode))
-    return cachedNode;
-  try {
-    const loginShell = userInfo().shell || process.env.SHELL || "/bin/sh";
-    const shellName = loginShell.split("/").pop();
-    const marker = "__LANGSMITH_SHELL_NODE_EXECUTABLE__";
-    const probe = `node -e 'process.stdout.write("${marker}" + process.execPath + "\\n")'`;
-    const shellArgs = shellName === "fish" ? ["--login", "--interactive", "--command", probe] : shellName === "bash" || shellName === "zsh" || shellName === "ksh" ? ["-l", "-i", "-c", probe] : ["-l", "-c", probe];
-    const output = execFileSync(loginShell, shellArgs, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 1e4
-    });
-    const markedLine = output.split(/\r?\n/).find((line) => line.includes(marker));
-    const executable = markedLine?.slice(markedLine.indexOf(marker) + marker.length).trim();
-    if (executable)
-      writeCachedNodePath(executable);
-    return executable || void 0;
-  } catch {
-    writeCachedNodePath(null);
-    return void 0;
-  }
-}
-if (!process.env.LANGSMITH_CURSOR_NODE_HANDOFF && nodeTooOld(process.versions.node)) {
-  const loginShellNode = resolveLoginShellNode();
-  if (loginShellNode && loginShellNode !== process.execPath) {
-    try {
-      const result = spawnSync2(loginShellNode, process.argv.slice(1), {
-        env: { ...process.env, LANGSMITH_CURSOR_NODE_HANDOFF: "1" },
-        stdio: "inherit"
-      });
-      if (result.error)
-        throw result.error;
-      process.exit(result.status ?? 0);
-    } catch {
-    }
-  }
-}
+var handedOff = handOffToLoginShellNode(process.argv, {
+  nodeVersion: process.versions.node,
+  execPath: process.execPath,
+  env: process.env
+});
+if (handedOff !== void 0)
+  process.exit(handedOff);
 if (nodeTooOld(process.versions.node)) {
   const msg = `[langsmith] Node ${process.versions.node} at ${process.execPath} is too old for tracing (need >= ${MIN_NODE[0]}.${MIN_NODE[1]} for node:sqlite). This turn was NOT traced. The Node configured by your login shell could not be used; install Node >= ${MIN_NODE[0]}.${MIN_NODE[1]} or check your shell startup files. See README troubleshooting.`;
   error(msg);
