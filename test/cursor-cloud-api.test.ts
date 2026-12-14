@@ -4,7 +4,7 @@ import { cloudTurnDetails } from "../src/cursor-cloud-api.js";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Cursor cloud agent API", () => {
-  it("reads a run's prompt, reply and usage by the run's place among the agent's runs", async () => {
+  it("reads a run's prompt, reply and usage, adding cache to input since the API reports it apart", async () => {
     const responses: Record<string, unknown> = {
       "/v1/agents/bc-1/runs": {
         items: [
@@ -30,7 +30,7 @@ describe("Cursor cloud agent API", () => {
               inputTokens: 265,
               outputTokens: 259,
               cacheReadTokens: 60_160,
-              cacheWriteTokens: 0,
+              cacheWriteTokens: 1_000,
             },
           },
         ],
@@ -46,10 +46,10 @@ describe("Cursor cloud agent API", () => {
       reply: "second done",
       status: "aborted",
       usage: {
-        input_tokens: 265,
+        input_tokens: 61_425,
         output_tokens: 259,
         cache_read_tokens: 60_160,
-        cache_write_tokens: 0,
+        cache_write_tokens: 1_000,
       },
     });
   });
