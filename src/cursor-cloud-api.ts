@@ -24,11 +24,13 @@ async function getJson<T>(path: string, apiKey: string): Promise<T> {
 }
 
 function toUsage(usage: CursorRunUsage): UsageFields {
+  const cache_read_tokens = usage.cacheReadTokens ?? 0;
+  const cache_write_tokens = usage.cacheWriteTokens ?? 0;
   return {
-    input_tokens: usage.inputTokens ?? 0,
+    input_tokens: (usage.inputTokens ?? 0) + cache_read_tokens + cache_write_tokens,
     output_tokens: usage.outputTokens ?? 0,
-    cache_read_tokens: usage.cacheReadTokens ?? 0,
-    cache_write_tokens: usage.cacheWriteTokens ?? 0,
+    cache_read_tokens,
+    cache_write_tokens,
   };
 }
 

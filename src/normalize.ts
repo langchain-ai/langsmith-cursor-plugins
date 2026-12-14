@@ -89,12 +89,12 @@ export function deriveModelInfo(model: string | undefined): ModelInfo {
 
 // ─── Usage + cost ────────────────────────────────────────────────────────────
 
-/** Build usage_metadata from token fields, folding cache into input_tokens; no cost (priced server-side). */
+/** Build usage_metadata from token fields, whose input_tokens already include cache; no cost (priced server-side). */
 export function buildUsageMetadata(usage: UsageFields | undefined): UsageMetadata | undefined {
   if (!usage) return undefined;
   const cacheRead = usage.cache_read_tokens ?? 0;
   const cacheWrite = usage.cache_write_tokens ?? 0;
-  const input_tokens = (usage.input_tokens ?? 0) + cacheRead + cacheWrite;
+  const input_tokens = usage.input_tokens ?? 0;
   const output_tokens = usage.output_tokens ?? 0;
   const total_tokens = input_tokens + output_tokens;
 

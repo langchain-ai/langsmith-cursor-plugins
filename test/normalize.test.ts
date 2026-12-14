@@ -72,10 +72,10 @@ describe("preferModel", () => {
 });
 
 describe("buildUsageMetadata", () => {
-  it("folds cache tokens into input_tokens and exposes details", () => {
+  it("keeps input_tokens as Cursor sends them, since they already include cache", () => {
     expect(
       buildUsageMetadata({
-        input_tokens: 100,
+        input_tokens: 1065,
         output_tokens: 20,
         cache_read_tokens: 960,
         cache_write_tokens: 5,

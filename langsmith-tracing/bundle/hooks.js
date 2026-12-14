@@ -26338,11 +26338,13 @@ async function getJson(path3, apiKey) {
   return await res.json();
 }
 function toUsage(usage) {
+  const cache_read_tokens = usage.cacheReadTokens ?? 0;
+  const cache_write_tokens = usage.cacheWriteTokens ?? 0;
   return {
-    input_tokens: usage.inputTokens ?? 0,
+    input_tokens: (usage.inputTokens ?? 0) + cache_read_tokens + cache_write_tokens,
     output_tokens: usage.outputTokens ?? 0,
-    cache_read_tokens: usage.cacheReadTokens ?? 0,
-    cache_write_tokens: usage.cacheWriteTokens ?? 0
+    cache_read_tokens,
+    cache_write_tokens
   };
 }
 function exchange(messages, turnIndex) {
@@ -26536,7 +26538,7 @@ function buildUsageMetadata(usage) {
     return void 0;
   const cacheRead = usage.cache_read_tokens ?? 0;
   const cacheWrite = usage.cache_write_tokens ?? 0;
-  const input_tokens = (usage.input_tokens ?? 0) + cacheRead + cacheWrite;
+  const input_tokens = usage.input_tokens ?? 0;
   const output_tokens = usage.output_tokens ?? 0;
   const total_tokens = input_tokens + output_tokens;
   if (total_tokens === 0)
