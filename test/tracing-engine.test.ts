@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import * as plugin from "@langchain/plugins-base/plugin";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../src/config.js";
 import { turnRunId } from "../src/langsmith.js";
 import type { UploadJobContext } from "../src/models/job-context.js";
-import { saveToolForUpload, saveTurnForUpload } from "../src/tracing-engine.js";
+import { runEngineWorker, saveToolForUpload, saveTurnForUpload } from "../src/tracing-engine.js";
 import { conversation, loadState, saveState, T0, testConfig, tool, turn } from "./utils/state.js";
 
 const engine = vi.hoisted(() => ({
@@ -30,6 +33,9 @@ vi.mock("../src/conversation-steps.js", async (importOriginal) => ({
 
 vi.mock("@langchain/plugins-base/plugin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@langchain/plugins-base/plugin")>()),
+  launchDetachedWorker: async () => {
+    throw new Error("Worker launch is held by the test");
+  },
   openPluginSession: (options: {
     onRecoveryReport: (result: unknown) => void;
     reconstruct: (job: unknown) => Promise<unknown>;
@@ -241,6 +247,59 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("stops queued work when workspace tracing turns off without changing destination", async () => {
+  const actual = await vi.importActual<typeof import("@langchain/plugins-base/plugin")>(
+    "@langchain/plugins-base/plugin",
+  );
+  const cwd = dirname(config.stateFilePath);
+  const home = join(cwd, "home");
+  mkdirSync(home);
+  const uploads: string[] = [];
+  const server = createServer((request, response) => {
+    if (request.method === "POST") uploads.push(request.url ?? "");
+    request.resume();
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  const openSession = vi
+    .spyOn(plugin, "openPluginSession")
+    .mockImplementation(actual.openPluginSession);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("TRACE_TO_LANGSMITH", undefined);
+  vi.stubEnv("LANGSMITH_CURSOR_API_KEY", "synthetic-key");
+  vi.stubEnv("LANGSMITH_CURSOR_ENDPOINT", `http://127.0.0.1:${port}`);
+  vi.stubEnv("LANGSMITH_CURSOR_STATE_FILE", config.stateFilePath);
+  const settingsPath = join(cwd, "langsmith-plugins.json");
+  try {
+    writeFileSync(settingsPath, JSON.stringify({ enabled: true }));
+    const enabledConfig = loadConfig({ cwd });
+    expect(enabledConfig.enabled).toBe(true);
+    expect(await saveTurnForUpload(enabledConfig, toolTurn)).toBe(true);
+    const queued = loadState(config.stateFilePath).c1.queued;
+    expect(queued?.g1).toBeDefined();
+    expect(queued?.g1.outputEventIds).toBeUndefined();
+    expect(uploads).toEqual([]);
+
+    writeFileSync(settingsPath, JSON.stringify({ enabled: false }));
+    await runEngineWorker(enabledConfig, "c1");
+    expect(uploads).toEqual([]);
+    expect(loadState(config.stateFilePath).c1.queued).toEqual(queued);
+    expect(engine.warnings).toContain("The uploader for c1 stopped with scope-mismatch");
+
+    writeFileSync(settingsPath, JSON.stringify({ enabled: true }));
+    await runEngineWorker(enabledConfig, "c1");
+    expect(uploads).toContain("/runs/batch");
+    expect(loadState(config.stateFilePath).c1.queued).toBeUndefined();
+  } finally {
+    openSession.mockRestore();
+    vi.unstubAllEnvs();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 10_000);
 
 describe("retrying a turn the uploader already started", () => {
   it("rebuilds the same runs even though some were saved by the attempt that died", async () => {

@@ -524,6 +524,7 @@ describe("runSweep against the on-disk state file", { timeout: 60_000 }, () => {
     dir = mkdtempSync(join(tmpdir(), "sweep-state-"));
     stateFilePath = join(dir, "langsmith_state.json");
     process.env.LANGSMITH_CURSOR_PRIVACY_FILE = join(dir, "absent-privacy.json");
+    vi.stubEnv("TRACE_TO_LANGSMITH", "true");
     vi.stubEnv("LANGSMITH_CURSOR_API_KEY", "MOCK");
     vi.stubEnv("LANGSMITH_CURSOR_ENDPOINT", "http://127.0.0.1");
     config = testConfig(stateFilePath);

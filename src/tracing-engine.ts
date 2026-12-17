@@ -10,6 +10,7 @@ import type {
   ReconstructionJobInput,
   ReconstructionResult,
 } from "@langchain/plugins-base/tracing/reconstruction";
+import { loadConfig } from "./config.js";
 import type { Config } from "./models/config.js";
 import type { BuilderSettings } from "./models/tracer-builder.js";
 import { rootPatch, turnCaptures, withRootDependency } from "./captures.js";
@@ -340,6 +341,7 @@ function openSession(
     sessionId,
     writer: writerOptions(config, project),
     currentWriter: () => currentWriterOptions(config.cwd, project),
+    tracingEnabled: () => loadConfig({ cwd: config.cwd }).enabled,
     scheduleWake: (id) =>
       launchDetachedWorker([ENGINE_WORKER_COMMAND, config.cwd, id, project], { storageRoot }),
     reconstruct: (job) => {
