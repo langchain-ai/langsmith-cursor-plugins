@@ -256,7 +256,7 @@ describe("Cursor transcript builder", () => {
     ]);
   });
 
-  it("finishes a turn the old build started from the runs it already sent", async () => {
+  it("finishes an old turn without posting children the legacy queue owns", async () => {
     const dir = mkdtempSync(join(tmpdir(), "builder upgrade "));
     vi.stubEnv("HOME", dir);
     vi.stubEnv("LANGSMITH_CURSOR_STATE_FILE", join(dir, "langsmith_state.json"));
@@ -282,8 +282,8 @@ describe("Cursor transcript builder", () => {
     send(tool("g1", "t3"), T0 + 1_000);
     send(stop("g1"), T0 + 2_000);
 
-    expect(posts.map((run) => run.run_type).sort()).toEqual(["llm", "llm", "tool", "tool"]);
-    expect(posts.map((run) => run.id)).toContain(queuedTool);
+    expect(posts.map((run) => run.run_type).sort()).toEqual(["llm", "llm", "tool"]);
+    expect(posts.map((run) => run.id)).not.toContain(queuedTool);
     expect(patches.map((patch) => patch.id).sort()).toEqual(
       [turnRunId("c1", "g1"), sentTool].sort(),
     );

@@ -220,6 +220,7 @@ interface ThoughtEvent {
 
 export interface TurnOrigin {
   project: string;
+  workspace?: string;
   userEmail?: string | null;
   runtimeVersion?: string;
   customMetadata?: Record<string, unknown>;
@@ -317,6 +318,6 @@ export type PromptCommandName = (typeof PROMPT_COMMANDS)[number]["name"];
 export type SeededSession = LegacySession & { openTurn: LegacyOpenTurn };
 
 export interface SentRuns {
-  runIds: string[];
+  runs: Map<string, boolean>;
   atMs: number;
 }

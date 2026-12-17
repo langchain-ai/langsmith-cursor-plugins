@@ -286,7 +286,7 @@ export async function runEngineWorker(
   config: Config,
   sessionId: string,
   project = config.project,
-): Promise<void> {
+): Promise<Awaited<ReturnType<PluginSession["session"]["drain"]>>> {
   const built = new Map<string, string>();
   const result = await openSession(config, sessionId, project, built).session.drain();
   const refs = finishedJobRefs(built, await pendingJobs(config));
@@ -296,6 +296,7 @@ export async function runEngineWorker(
   else if (result === "retry-exhausted" || result === "scope-mismatch") {
     warn(`The uploader for ${sessionId} stopped with ${result}`);
   } else debug(`The uploader for ${sessionId} finished with ${result}`);
+  return result;
 }
 
 export async function recoverConversations(

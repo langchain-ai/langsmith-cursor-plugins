@@ -27416,6 +27416,14 @@ function stableRunId(ctx, key) {
 function turnRunId(conversationId, generationId) {
   return stableRunId({ agentType: "root", threadId: conversationId, turnId: generationId }, "turn");
 }
+function toolRunId(conversationId, buffer, toolIndex) {
+  const ctx = {
+    agentType: "root",
+    threadId: conversationId,
+    turnId: buffer.generation_id
+  };
+  return stableRunId(ctx, toolKey(toolIndex, buffer.tools[toolIndex]));
+}
 function withSystem(messages, systemPrompt) {
   return systemPrompt ? [{ role: "system", content: systemPrompt }, ...messages] : messages;
 }
@@ -28656,13 +28664,44 @@ async function setThreadTracingMode(path3, sessionId, mode) {
 }
 
 // dist/src/turn-origin.js
+import { isAbsolute as isAbsolute7 } from "node:path";
 function originFromConfig(config, input) {
   return {
     project: config.project,
+    workspace: config.cwd,
     userEmail: input.user_email,
     runtimeVersion: input.cursor_version,
     customMetadata: config.customMetadata
   };
+}
+function savedSessionScope(config, conversation) {
+  const queued = Object.values(conversation.queued ?? {});
+  const pending = Object.values(conversation.pending ?? {}).map(({ buffer }) => buffer);
+  const buffers = [
+    ...queued.map(({ buffer }) => buffer),
+    ...pending,
+    ...Object.values(conversation.turns)
+  ];
+  const origins = [
+    ...queued.map(({ origin }) => origin),
+    ...buffers.map((buffer) => buffer?.origin)
+  ];
+  const knownWorkspaces = workspacePaths([
+    ...origins.map((origin) => origin?.workspace),
+    ...buffers.flatMap((buffer) => buffer?.tools?.map(({ workspace_root }) => workspace_root) ?? [])
+  ]);
+  const workspaces = knownWorkspaces.length > 0 ? knownWorkspaces : workspacePaths(origins.map((origin) => origin?.customMetadata?.cwd));
+  if (workspaces.length > 1)
+    return void 0;
+  return {
+    cwd: workspaces[0] ?? config.cwd,
+    project: origins.find((origin) => origin)?.project ?? config.project
+  };
+}
+function workspacePaths(values) {
+  return [
+    ...new Set(values.filter((value) => typeof value === "string" && isAbsolute7(value)))
+  ];
 }
 
 // dist/src/turn-enrichment.js
@@ -28883,6 +28922,7 @@ async function runEngineWorker(config, sessionId, project = config.project) {
     warn(`The uploader for ${sessionId} stopped with ${result}`);
   } else
     debug(`The uploader for ${sessionId} finished with ${result}`);
+  return result;
 }
 function reportRecovery(result) {
   if (result.status === "partial" || result.status === "failed") {
@@ -29790,24 +29830,52 @@ function isoTime(ms) {
 }
 
 // dist/src/legacy-sessions.js
-function savedOrigin(conversation) {
-  const turns = Object.values(conversation.turns);
-  const pending = Object.values(conversation.pending ?? {}).map((entry) => entry.buffer);
-  const queued = Object.values(conversation.queued ?? {});
-  return [...queued, ...pending, ...turns].find((saved) => saved.origin)?.origin;
-}
-function savedWorkspace(conversation) {
-  const cwd = savedOrigin(conversation)?.customMetadata?.cwd;
-  return typeof cwd === "string" ? cwd : void 0;
+async function hasOtherDestination(config, sessionId, fingerprint2) {
+  const storage = storageRootFor(config);
+  const [captures, jobs] = await Promise.all([
+    createCaptureStore(storage).enumerate(LS_INTEGRATION, sessionId),
+    createCaptureStore(storage, JOB_STORE_DIR_NAME).enumerate(LS_INTEGRATION, sessionId)
+  ]);
+  return jobs.some(({ record }) => record.destinationFingerprint !== fingerprint2) || captures.some(({ record }) => {
+    if (record.destinationFingerprint === fingerprint2)
+      return false;
+    const destinations = Object.keys(record.destinationRoutes ?? {});
+    return destinations.length === 0 || destinations.some((id) => !record.delivery?.outcomes[id]);
+  });
 }
 function transcriptPath(workspace, conversationId) {
   const folder = workspace.split(WORKSPACE_FOLDER_SEPARATORS).filter(Boolean).join("-");
   return join37(homedir8(), CURSOR_DIRECTORY_NAME, CURSOR_PROJECTS_FOLDER, folder, AGENT_TRANSCRIPTS_FOLDER, conversationId, `${conversationId}${TRANSCRIPT_EXTENSION}`);
 }
-async function oldRunsSent(config, conversationId, rootRunId) {
-  const store = createCaptureStore(storageRootFor(config));
-  const turn = await store.enumerateTurn(LS_INTEGRATION, conversationId, rootRunId).catch(() => []);
-  return turn.map(({ record }) => record).filter(({ eventKind, runId, delivery }) => eventKind === RUN_POST_EVENT_KIND && (runId === rootRunId || Object.keys(delivery?.outcomes ?? {}).length > 0)).map(({ runId }) => runId);
+async function legacyRuns(config, conversationId, open4) {
+  const storage = storageRootFor(config);
+  const rootRunId = turnRunId(conversationId, open4.generation_id);
+  const [captures, jobs] = await Promise.all([
+    createCaptureStore(storage).enumerateTurn(LS_INTEGRATION, conversationId, rootRunId),
+    createCaptureStore(storage, JOB_STORE_DIR_NAME).enumerateTurn(LS_INTEGRATION, conversationId, rootRunId)
+  ]);
+  const runs = /* @__PURE__ */ new Map();
+  for (const { record } of captures) {
+    if (record.eventKind !== RUN_POST_EVENT_KIND)
+      continue;
+    const pendingChild = record.runId !== rootRunId && Object.keys(record.delivery?.outcomes ?? {}).length === 0;
+    runs.set(record.runId, pendingChild);
+  }
+  for (const { record } of jobs) {
+    const payload = record.normalizedPayload;
+    if (!isRecord(payload) || !Array.isArray(payload.sourceRefs))
+      continue;
+    const [source] = payload.sourceRefs;
+    const ref = typeof source === "string" ? parseToolJobRef(source) : void 0;
+    if (ref?.conversationId !== conversationId || ref.generationId !== open4.generation_id || open4.tools[ref.toolIndex]?.tool_use_id !== ref.toolUseId)
+      continue;
+    const child = toolRunId(conversationId, open4, ref.toolIndex);
+    if (!runs.has(child))
+      runs.set(child, true);
+    if (ref.withRoot)
+      runs.set(rootRunId, false);
+  }
+  return runs;
 }
 function seedOpenTurn(seeds, session, workspace, conversation, sent) {
   const seed = seeds[workspace] ??= {
@@ -29819,33 +29887,54 @@ function seedOpenTurn(seeds, session, workspace, conversation, sent) {
   const state = seed.openTurn.builderState;
   const { turns, turn_count, turns_started, updated } = conversation;
   state.tracing[session.sessionId] = { turns, turn_count, turns_started, updated };
-  for (const runId of sent.runIds)
-    state.posted[runId] = { postedAtMs: sent.atMs, closed: false };
+  for (const [id, closed] of sent.runs)
+    state.posted[id] = { postedAtMs: sent.atMs, closed };
 }
 async function readLegacySessions(config) {
   const seeds = {};
   const sessions = [];
+  const workspaceConfigs = /* @__PURE__ */ new Map([[config.cwd, config]]);
   for (const [conversationId, conversation] of Object.entries(readState(config.stateFilePath))) {
-    const origin = savedOrigin(conversation);
-    const workspace = savedWorkspace(conversation) ?? config.cwd;
-    const project = origin?.project ?? config.project;
+    const scope = savedSessionScope(config, conversation);
+    if (scope === void 0) {
+      sessions.push({
+        sessionId: conversationId,
+        transcriptPath: transcriptPath(config.cwd, conversationId),
+        updatedAt: 0,
+        writer: writerOptions(config, config.project),
+        recover: async () => {
+          throw new Error("The saved conversation has conflicting workspaces");
+        }
+      });
+      continue;
+    }
+    const { cwd: workspace, project } = scope;
+    const original = workspaceConfigs.get(workspace) ?? loadConfig({ cwd: workspace });
+    workspaceConfigs.set(workspace, original);
+    const writer = writerOptions(original, project);
     const session = {
       sessionId: conversationId,
       transcriptPath: transcriptPath(workspace, conversationId),
       updatedAt: Date.parse(conversation.updated),
-      writer: writerOptions(config, project),
-      recover: () => runEngineWorker(config, conversationId, project)
+      writer,
+      recover: async () => {
+        const result = await runEngineWorker(original, conversationId, project);
+        if (result === "scope-mismatch")
+          throw new Error("The uploader stopped with scope-mismatch");
+        const { accountFingerprint } = createLangSmithUploadWriter(writer);
+        const foreign = await hasOtherDestination(original, conversationId, accountFingerprint);
+        const current = loadConfig({ cwd: workspace });
+        if (!current.enabled || current.managedConfigProblem !== void 0 || createLangSmithUploadWriter(writerOptions(current, project)).accountFingerprint !== accountFingerprint || foreign) {
+          throw new Error("The uploader stopped with scope-mismatch");
+        }
+      }
     };
+    sessions.push(session);
     const open4 = Object.values(conversation.turns).sort((a, b) => b.startMs - a.startMs)[0];
-    if (open4 === void 0) {
-      sessions.push(session);
+    if (open4 === void 0)
       continue;
-    }
     const openTurn2 = { rootRunId: turnRunId(conversationId, open4.generation_id) };
-    const runIds = await oldRunsSent(config, conversationId, openTurn2.rootRunId);
-    const sent = { runIds, atMs: open4.startMs };
-    seedOpenTurn(seeds, { ...session, openTurn: openTurn2 }, workspace, conversation, sent);
-    sessions.push({ ...session, openTurn: openTurn2 });
+    seedOpenTurn(seeds, { ...session, writer: writerOptions(config, project), openTurn: openTurn2 }, workspace, conversation, { runs: await legacyRuns(config, conversationId, open4), atMs: open4.startMs });
   }
   return [...sessions, ...Object.values(seeds)];
 }
