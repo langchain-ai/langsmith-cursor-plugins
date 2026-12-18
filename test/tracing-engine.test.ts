@@ -1,11 +1,22 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import * as plugin from "@langchain/plugins-base/plugin";
+import { createCaptureStore } from "@langchain/plugins-base/storage/capture";
+import { createLifecycleBridge } from "@langchain/plugins-base/tracing/lifecycle";
+import { tracerPaths } from "@langchain/plugins-base/tracer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { turnRunId } from "../src/langsmith.js";
+import { turnCaptures } from "../src/captures.js";
+import { JOB_STORE_DIR_NAME, LS_INTEGRATION } from "../src/constants.js";
+import { loadConfig } from "../src/config.js";
+import { buildToolRuns, toolRunId, turnRunId } from "../src/langsmith.js";
 import type { UploadJobContext } from "../src/models/job-context.js";
-import { saveToolForUpload, saveTurnForUpload } from "../src/tracing-engine.js";
+import { runEngineWorker, saveToolForUpload, saveTurnForUpload } from "../src/tracing-engine.js";
+import { runTracerWorker, sendCursorNote } from "../src/tracer-hooks.js";
+import { originFromConfig } from "../src/turn-origin.js";
+import { storageRootFor, writerOptions } from "../src/writer-options.js";
 import { conversation, loadState, saveState, T0, testConfig, tool, turn } from "./utils/state.js";
 
 const engine = vi.hoisted(() => ({
@@ -30,6 +41,9 @@ vi.mock("../src/conversation-steps.js", async (importOriginal) => ({
 
 vi.mock("@langchain/plugins-base/plugin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@langchain/plugins-base/plugin")>()),
+  launchDetachedWorker: async () => {
+    throw new Error("Worker launch is held by the test");
+  },
   openPluginSession: (options: {
     onRecoveryReport: (result: unknown) => void;
     reconstruct: (job: unknown) => Promise<unknown>;
@@ -240,6 +254,171 @@ it.skipIf(process.platform === "win32")(
       rmSync(join(managed, "managed.json"));
     }
   },
+);
+
+it.each([
+  ["old state with tool workspace evidence", false],
+  ["new state with a different launch destination", true],
+])(
+  "recovers in the saved workspace: %s",
+  async (_scenario, newOrigin) => {
+    const actual = await vi.importActual<typeof import("@langchain/plugins-base/plugin")>(
+      "@langchain/plugins-base/plugin",
+    );
+    const shared = dirname(config.stateFilePath);
+    const stateFile = join(shared, "langsmith_state.json");
+    const cwd = join(shared, "original");
+    const otherWorkspace = join(shared, "other");
+    mkdirSync(cwd);
+    mkdirSync(otherWorkspace);
+    const uploads: string[] = [];
+    const posted: string[] = [];
+    const patched: string[] = [];
+    const server = createServer(async (request, response) => {
+      if (request.method === "POST") {
+        uploads.push(request.url ?? "");
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const batch = JSON.parse(Buffer.concat(chunks).toString()) as {
+          post?: { id: string }[];
+          patch?: { id: string }[];
+        };
+        posted.push(...(batch.post ?? []).map(({ id }) => id));
+        patched.push(...(batch.patch ?? []).map(({ id }) => id));
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const endpoint = `http://127.0.0.1:${port}`;
+    const openSession = vi
+      .spyOn(plugin, "openPluginSession")
+      .mockImplementation(actual.openPluginSession);
+    vi.stubEnv("HOME", shared);
+    vi.stubEnv("TRACE_TO_LANGSMITH", undefined);
+    vi.stubEnv("LANGSMITH_CURSOR_API_KEY", "synthetic-key");
+    vi.stubEnv("LANGSMITH_CURSOR_ENDPOINT", undefined);
+    vi.stubEnv("LANGSMITH_CURSOR_STATE_FILE", stateFile);
+    const paths = tracerPaths(shared);
+    mkdirSync(paths.folder);
+    const migrate = () => {
+      appendFileSync(paths.notes, '{"stopWorker":true}\n');
+      return runTracerWorker(otherWorkspace);
+    };
+    const settings = (workspace: string, enabled: boolean, apiUrl = endpoint) =>
+      writeFileSync(
+        join(workspace, "langsmith-plugins.json"),
+        JSON.stringify({ enabled, api_url: apiUrl, metadata: { cwd: otherWorkspace } }),
+      );
+    try {
+      settings(cwd, true);
+      settings(otherWorkspace, true, newOrigin ? `${endpoint}/other` : endpoint);
+      const enabledConfig = loadConfig({ cwd });
+      expect(enabledConfig.customMetadata.cwd).toBe(otherWorkspace);
+      const context = newOrigin
+        ? { ...toolTurn, origin: originFromConfig(enabledConfig, {}) }
+        : {
+            ...toolTurn,
+            origin: { ...toolTurn.origin, customMetadata: { cwd: otherWorkspace } },
+          };
+      expect(await saveTurnForUpload(enabledConfig, context)).toBe(true);
+      const queued = loadState(stateFile).c1.queued;
+      expect(queued?.g1).toBeDefined();
+      expect(queued?.g1.outputEventIds).toBeUndefined();
+
+      const open = turn("g2", Date.now(), {
+        tracingMode: "full",
+        prompt: "still open",
+        origin: { project: "cursor", customMetadata: { cwd: otherWorkspace } },
+        tools: [
+          { ...tool("t2", "Shell", Date.now()), workspace_root: cwd },
+          tool("t3", "Shell", Date.now()),
+        ],
+      });
+      const savedOpen = { ...toolTurn, buffer: open, turnNum: 2 };
+      const rootId = turnRunId("c1", "g2");
+      const storage = storageRootFor(enabledConfig);
+      const captureIds = async (directory?: typeof JOB_STORE_DIR_NAME) =>
+        (await createCaptureStore(storage, directory).enumerate(LS_INTEGRATION, "c1"))
+          .map(({ record }) => record.eventId)
+          .sort();
+      if (!newOrigin) {
+        saveState(stateFile, { c1: { ...loadState(stateFile).c1, turns: { g2: open } } });
+        const bridge = createLifecycleBridge({
+          storageRoot: storage,
+          integration: LS_INTEGRATION,
+          sessionId: "c1",
+          writer: writerOptions(enabledConfig, "cursor"),
+        });
+        for (const captured of turnCaptures(buildToolRuns(savedOpen, 0))) {
+          expect((await bridge.capture(captured)).status).toBe("published");
+        }
+        await saveToolForUpload(enabledConfig, { ...savedOpen, kind: "tool", toolIndex: 1 });
+      }
+      const savedCaptures = await captureIds();
+      const savedJobs = await captureIds(JOB_STORE_DIR_NAME);
+
+      settings(cwd, false);
+      await runEngineWorker(enabledConfig, "c1");
+      await migrate();
+      expect(uploads).toEqual([]);
+      expect(loadState(stateFile).c1?.queued).toEqual(queued);
+      expect(engine.warnings).toContain("The uploader for c1 stopped with scope-mismatch");
+
+      await migrate();
+      expect(uploads).toEqual([]);
+      expect(await captureIds()).toEqual(savedCaptures);
+      expect(await captureIds(JOB_STORE_DIR_NAME)).toEqual(savedJobs);
+
+      if (newOrigin) {
+        settings(cwd, true, `${endpoint}/changed`);
+        await migrate();
+        expect(uploads).toEqual([]);
+        expect(loadState(stateFile).c1?.queued).toEqual(queued);
+      }
+
+      settings(cwd, true);
+      if (newOrigin) {
+        const state = loadState(stateFile);
+        saveState(stateFile, {
+          c1: {
+            ...state.c1,
+            turns: {
+              g2: { ...open, origin: { project: "cursor", workspace: otherWorkspace }, tools: [] },
+            },
+          },
+        });
+        await migrate();
+        expect(uploads).toEqual([]);
+        expect(loadState(stateFile).c1?.queued).toEqual(queued);
+        expect(await captureIds(JOB_STORE_DIR_NAME)).toEqual(savedJobs);
+        saveState(stateFile, state);
+      }
+      await migrate();
+      expect(uploads.length).toBeGreaterThan(0);
+      expect([...new Set(uploads)]).toEqual(["/runs/batch"]);
+      expect(existsSync(stateFile)).toBe(false);
+      if (!newOrigin) {
+        const patchedBeforeStop = patched.length;
+        await sendCursorNote(
+          { conversation_id: "c1", generation_id: "g2", model: "m", hook_event_name: "stop" },
+          enabledConfig,
+          "full",
+        );
+        await migrate();
+        expect(patched.slice(patchedBeforeStop)).toContain(rootId);
+        for (const id of [rootId, toolRunId("c1", open, 0), toolRunId("c1", open, 1)])
+          expect(posted.filter((value) => value === id)).toHaveLength(1);
+      }
+    } finally {
+      openSession.mockRestore();
+      vi.unstubAllEnvs();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(shared, { recursive: true, force: true });
+    }
+  },
+  10_000,
 );
 
 describe("retrying a turn the uploader already started", () => {

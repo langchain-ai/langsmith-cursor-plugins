@@ -196,6 +196,10 @@ describe("old state upgrade", () => {
       transcriptPath: join(dir, ".cursor/projects/Users-me-my-repo/agent-transcripts/c1/c1.jsonl"),
     });
     await sessions[0].recover?.();
-    expect(runEngineWorker).toHaveBeenCalledWith(expect.anything(), "c1", "old-project");
+    expect(runEngineWorker).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: "/Users/me/my_repo" }),
+      "c1",
+      "old-project",
+    );
   });
 });

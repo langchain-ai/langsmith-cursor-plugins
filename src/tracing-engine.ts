@@ -10,6 +10,7 @@ import type {
   ReconstructionJobInput,
   ReconstructionResult,
 } from "@langchain/plugins-base/tracing/reconstruction";
+import { loadConfig } from "./config.js";
 import type { Config } from "./models/config.js";
 import type { BuilderSettings } from "./models/tracer-builder.js";
 import { rootPatch, turnCaptures, withRootDependency } from "./captures.js";
@@ -285,7 +286,7 @@ export async function runEngineWorker(
   config: Config,
   sessionId: string,
   project = config.project,
-): Promise<void> {
+): Promise<Awaited<ReturnType<PluginSession["session"]["drain"]>>> {
   const built = new Map<string, string>();
   const result = await openSession(config, sessionId, project, built).session.drain();
   const refs = finishedJobRefs(built, await pendingJobs(config));
@@ -295,6 +296,7 @@ export async function runEngineWorker(
   else if (result === "retry-exhausted" || result === "scope-mismatch") {
     warn(`The uploader for ${sessionId} stopped with ${result}`);
   } else debug(`The uploader for ${sessionId} finished with ${result}`);
+  return result;
 }
 
 export async function recoverConversations(
@@ -340,6 +342,7 @@ function openSession(
     sessionId,
     writer: writerOptions(config, project),
     currentWriter: () => currentWriterOptions(config.cwd, project),
+    tracingEnabled: () => loadConfig({ cwd: config.cwd }).enabled,
     scheduleWake: (id) =>
       launchDetachedWorker([ENGINE_WORKER_COMMAND, config.cwd, id, project], { storageRoot }),
     reconstruct: (job) => {
