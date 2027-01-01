@@ -21,17 +21,17 @@
     "clean": "rm -rf bin dist langsmith-tracing/bundle"
   },
   "dependencies": {
-    "langsmith": "^0.11.6"
+    "langsmith": "^0.16.3"
   },
   "devDependencies": {
-    "@langchain/plugins-base": "0.7.6",
-    "@types/node": "^26.6.4",
+    "@langchain/plugins-base": "0.7.7",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
-    "oxfmt": "^0.71.0",
-    "oxlint": "^1.86.0",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.13.0"
